@@ -1799,13 +1799,14 @@ const band = [[-5.2, -2.6, 'guitar', 0xb5652a, 0.0], [-4.8, 0, 'guitar', 0xc8a06
   return { ...m, sticks, phase: i * 1.3 };
 });
 
-// ---- Music: put a file called music.mp3 next to index.html, or paste a web link here ----
-const MUSIC_URL = 'music.mp3';
+// ---- Music: Franklin's Tower, Buffalo, 9 May 1977. Audience recording by Steve Maizner, from the Internet Archive ----
+const MUSIC_URL = 'https://archive.org/download/gd77-05-09.aud.maizner.vernon.8036.sbeok.shnf/gd77-05-09d1t03.mp3';
 const music = new Audio(MUSIC_URL);
 music.loop = true; music.volume = 0; music.preload = 'none';
 const startMusic = () => { if (music.paused) music.play().catch(() => {}); };
 addEventListener('pointerdown', startMusic);      // browsers only allow sound after a click
 addEventListener('keydown', startMusic);
+addEventListener('click', startMusic);
 function liveBand(time) {
   const d = Math.hypot(me.x - (AX0 - 5), me.z - AZ0);
   music.volume = Math.pow(Math.min(Math.max((44 - d) / 36, 0), 1), 1.6);   // louder as you approach
