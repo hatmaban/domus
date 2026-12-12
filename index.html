@@ -28,6 +28,13 @@ scene.background = new THREE.Color(0x8ec5ee);   // sky seen through the roof
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 100);
 camera.position.set(0, 1.6, 1.5);               // headset overrides this in VR
 
+// Raises your viewpoint above the floor, in metres. Change this number to taste.
+const EXTRA_HEIGHT = 0.3;
+const rig = new THREE.Group();
+rig.position.y = EXTRA_HEIGHT;
+rig.add(camera);
+scene.add(rig);
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
