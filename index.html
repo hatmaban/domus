@@ -111,7 +111,14 @@ const mosaic = paint(2048, 2048, g => {
     g.fillRect(i * T, j * T, T - 1, T - 1);
   }
 });
-add(new THREE.PlaneGeometry(SIZE, SIZE), mosaic, 0, 0, CZ).rotation.x = -Math.PI / 2;
+const square = (cx, cy, r) => new THREE.Path([[-r, -r], [r, -r], [r, r], [-r, r]]
+  .map(([x, y]) => new THREE.Vector2(cx + x, cy + y)));
+const floorShape = new THREE.Shape(square(0, 0, HALF).getPoints());
+floorShape.holes.push(square(0, CZ + 2, 1.3));   // the pool is centred at z = -2
+const floorGeo = new THREE.ShapeGeometry(floorShape);
+const fp = floorGeo.attributes.position, fuv = floorGeo.attributes.uv;
+for (let i = 0; i < fp.count; i++) fuv.setXY(i, fp.getX(i) / SIZE + 0.5, fp.getY(i) / SIZE + 0.5);
+add(floorGeo, mosaic, 0, 0, CZ).rotation.x = -Math.PI / 2;
 
 // Framed scene: a small countryside view with cypress trees and a shrine
 function scenery(g, x, y, w, h) {
@@ -251,11 +258,28 @@ box(SIZE, 0.15, back - nearEdge, wood, 0, H, (nearEdge + back) / 2);
 box(side, 0.15, HOLE, wood, -(HOLE + side) / 2, H, PZ);
 box(side, 0.15, HOLE, wood,  (HOLE + side) / 2, H, PZ);
 
-// Rain pool (impluvium) with a stone rim
-add(new THREE.PlaneGeometry(2.2, 2.2), water, 0, 0.05, PZ).rotation.x = -Math.PI / 2;
-for (const s of [-1, 1]) {
-  box(2.6, 0.2, 0.2, stone, 0, 0.1, PZ + s * 1.2);
-  box(0.2, 0.2, 2.2, stone, s * 1.2, 0.1, PZ);
+// Rain pool (impluvium): two steps down to a tiled floor
+const poolTiles = paint(512, 512, g => {
+  rect(g, '#7c9a94', 0, 0, 512, 512);
+  for (let i = 0; i < 32; i++) for (let j = 0; j < 32; j++) {
+    const edge = Math.min(i, j, 31 - i, 31 - j), v = rand() * 30 - 15;
+    g.fillStyle = edge === 2 || edge === 3 ? `rgb(${40 + v},${70 + v},${90 + v})` : `rgb(${150 + v},${186 + v},${176 + v})`;
+    g.fillRect(i * 16 + 1, j * 16 + 1, 14, 14);
+  }
+});
+function ringOfSteps(a, b, top) {                 // a square ring from half-width a in to b
+  const d = a - b, h = top + 0.62, y = top - h / 2;
+  for (const s of [-1, 1]) {
+    box(a * 2, h, d, stone, 0, y, PZ + s * (b + d / 2));
+    box(d, h, b * 2, stone, s * (b + d / 2), y, PZ);
+  }
+}
+ringOfSteps(1.3, 1.05, -0.15);
+ringOfSteps(1.05, 0.8, -0.3);
+add(new THREE.PlaneGeometry(1.6, 1.6), poolTiles, 0, -0.45, PZ).rotation.x = -Math.PI / 2;
+for (const s of [-1, 1]) {                        // flat stone edging
+  box(2.84, 0.012, 0.12, stone, 0, 0.006, PZ + s * 1.36);
+  box(0.12, 0.012, 2.6, stone, s * 1.36, 0.006, PZ);
 }
 
 // Four columns at the pool corners
@@ -475,21 +499,22 @@ for (const color of [0xc8352b, 0xf2e3c0, 0xe0a02c])
 // Fountain
 add(new THREE.CylinderGeometry(0.95, 1.0, 0.4, 32, 1, true), stone, 0, 0.2, GZ);
 add(new THREE.TorusGeometry(0.95, 0.07, 10, 40), stone, 0, 0.4, GZ).rotation.x = Math.PI / 2;
-add(new THREE.CircleGeometry(0.93, 32), water, 0, 0.3, GZ).rotation.x = -Math.PI / 2;
+add(new THREE.CylinderGeometry(0.93, 0.93, 0.36, 40, 1, true),
+  new THREE.MeshLambertMaterial({ color: 0x8fa8a0, side: THREE.BackSide }), 0, 0.22, GZ);
+add(new THREE.CircleGeometry(0.93, 40), mat(0x54807a), 0, 0.05, GZ).rotation.x = -Math.PI / 2;
 add(new THREE.CylinderGeometry(0.1, 0.18, 0.95, 16), stone, 0, 0.5, GZ);
 add(new THREE.CylinderGeometry(0.38, 0.12, 0.18, 24), stone, 0, 1.05, GZ);
-add(new THREE.CircleGeometry(0.34, 24), water, 0, 1.145, GZ).rotation.x = -Math.PI / 2;
 
 // Water drops that arc from the top bowl into the basin
-const DROPS = 160, dropPos = new Float32Array(DROPS * 3);
+const DROPS = 480, dropPos = new Float32Array(DROPS * 3);
 const dropGeo = new THREE.BufferGeometry();
 dropGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3));
-const drops = new THREE.Points(dropGeo, new THREE.PointsMaterial({ color: 0xe6f6ff, size: 0.025 }));
+const drops = new THREE.Points(dropGeo, new THREE.PointsMaterial({ color: 0xe6f6ff, size: 0.016, transparent: true, opacity: 0.8 }));
 drops.frustumCulled = false;
 scene.add(drops);
 function splash(time) {
   for (let i = 0; i < DROPS; i++) {
-    const t = (time * 1.3 + i * 0.618) % 1, a = (i % 8) * Math.PI / 4, r = 0.05 + t * 0.62;
+    const t = (time * 1.1 + i * 0.618) % 1, a = (i % 12) * Math.PI / 6 + Math.sin(i) * 0.04, r = 0.05 + t * 0.62;
     dropPos.set([Math.cos(a) * r, 1.15 + 1.3 * t - 2.15 * t * t, GZ + Math.sin(a) * r], i * 3);
   }
   dropGeo.attributes.position.needsUpdate = true;
@@ -1114,7 +1139,13 @@ const meadow = paint(512, 512, g => {
 });
 meadow.map.wrapS = meadow.map.wrapT = THREE.RepeatWrapping;
 meadow.map.repeat.set(90, 90);
-still(add(new THREE.CircleGeometry(260, 64), meadow, 0, -0.03, -8)).rotation.x = -Math.PI / 2;
+const field = new THREE.Shape();
+field.absarc(0, 0, 260, 0, Math.PI * 2);
+field.holes.push(square(0, -8 - PZ, 1.3));
+const fieldGeo = new THREE.ShapeGeometry(field, 48);
+const mp = fieldGeo.attributes.position, muv = fieldGeo.attributes.uv;
+for (let i = 0; i < mp.count; i++) muv.setXY(i, mp.getX(i) / 520 + 0.5, mp.getY(i) / 520 + 0.5);
+still(add(fieldGeo, meadow, 0, -0.03, -8)).rotation.x = -Math.PI / 2;
 const paving = paint(512, 512, g => {             // polygonal basalt stones
   rect(g, '#4a453d', 0, 0, 512, 512);
   for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
@@ -1235,6 +1266,108 @@ function drift(time) {
   });
 }
 
+// ---- Water: moving ripples, sky reflections and glints of sunlight ----
+const waterTime = { value: 0 };
+function waterSurface(geo, x, y, z, ringRadius = 0) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time: waterTime, env: { value: skyTarget.texture },
+      centre: { value: new THREE.Vector2(x, z) }, ring: { value: ringRadius } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec3 world;
+      void main() {
+        world = (modelMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float time, ring; uniform samplerCube env; uniform vec2 centre;
+      varying vec3 world;
+      void main() {
+        vec2 p = world.xz, slope = vec2(0.0);
+        float light = 0.0;
+        for (int i = 0; i < 6; i++) {                 // six crossing wave trains
+          float a = float(i) * 2.4, f = 7.0 + float(i) * 4.3;
+          vec2 d = vec2(cos(a), sin(a));
+          float phase = dot(d, p) * f + time * (1.3 + float(i) * 0.37) + sin(dot(d.yx, p) * 3.0 + time * 0.6);
+          slope += d * cos(phase) * 0.028 / (1.0 + float(i) * 0.25);
+          light += sin(phase);
+        }
+        if (ring > 0.0) {                             // circles where the fountain drops land
+          vec2 q = p - centre; float r = length(q), off = r - ring;
+          slope += q / max(r, 0.01) * cos(off * 55.0 - sign(off) * time * 11.0) * 0.16 * exp(-abs(off) * 9.0);
+        }
+        vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+        vec3 v = normalize(cameraPosition - world);
+        if (v.y < 0.0) v.y = -v.y;
+        vec3 r = reflect(-v, n); r.y = abs(r.y);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
+        vec3 sky = textureCube(env, r).rgb;
+        float glint = pow(max(dot(r, normalize(vec3(0.55, 0.62, 0.23))), 0.0), 350.0);
+        float web = pow(1.0 - abs(light) / 6.0, 9.0);  // dancing lines of light
+        vec3 col = mix(vec3(0.015, 0.11, 0.12), sky, clamp(fresnel * 1.6, 0.0, 1.0));
+        col += vec3(1.0, 0.82, 0.55) * glint * 2.5 + vec3(0.25, 0.38, 0.34) * web * 0.5;
+        gl_FragColor = vec4(col, clamp(0.28 + fresnel + glint + web * 0.18, 0.0, 0.94));
+        #include <colorspace_fragment>
+      }`
+  });
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x, y, z);
+  m.userData.live = true;
+  scene.add(m);
+}
+const flat = geo => geo.rotateX(-Math.PI / 2);
+waterSurface(flat(new THREE.PlaneGeometry(2.6, 2.6)), 0, -0.07, PZ);         // atrium pool
+waterSurface(flat(new THREE.CircleGeometry(0.93, 48)), 0, 0.31, GZ, 0.67);    // fountain basin
+waterSurface(flat(new THREE.CircleGeometry(0.34, 32)), 0, 1.145, GZ);         // top bowl
+
+// ---- Fish circling in the fountain ----
+const fishList = [0xd5552a, 0xe0862c, 0xb9c3c9, 0xc8402f, 0xd9a441, 0x9aa7ad].map((color, i) => {
+  const fish = new THREE.Group();
+  const skin = new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x777777,
+    emissive: color, emissiveIntensity: 0.2, side: THREE.DoubleSide });
+  const part = (geo, x, y, z, parent = fish, material = skin) => {
+    const m = new THREE.Mesh(geo, material);
+    m.position.set(x, y, z);
+    m.userData.live = true;
+    parent.add(m);
+    return m;
+  };
+  part(new THREE.SphereGeometry(0.1, 16, 12), 0, 0, 0).scale.set(1, 0.42, 0.34);       // body, nose at +x
+  const tail = new THREE.Group();
+  tail.position.x = -0.085;
+  fish.add(tail);
+  const fin = new THREE.Shape([[0, 0], [-0.085, 0.05], [-0.06, 0], [-0.085, -0.05]].map(p => new THREE.Vector2(...p)));
+  part(new THREE.ShapeGeometry(fin), 0, 0, 0, tail);
+  part(new THREE.ConeGeometry(0.02, 0.05, 4), 0, 0.048, 0).scale.z = 0.2;              // back fin
+  for (const s of [-1, 1]) part(new THREE.SphereGeometry(0.008, 8, 6), 0.066, 0.01, s * 0.024, fish, mat(0x111111));
+  fish.scale.setScalar(1.3);
+  scene.add(fish);
+  return { fish, tail, radius: 0.34 + (i % 3) * 0.2, depth: 0.14 + (i % 4) * 0.035,
+    speed: (0.25 + (i % 3) * 0.08) * (i % 2 ? 1 : -1), phase: i * 1.9 };
+});
+function swim(t) {
+  waterTime.value = t % 600;
+  for (const f of fishList) {
+    const a = f.phase + t * f.speed / f.radius * 0.6 + Math.sin(t * 0.4 + f.phase) * 0.35;
+    const r = f.radius + Math.sin(t * 0.7 + f.phase * 2) * 0.07;
+    f.fish.position.set(Math.cos(a) * r, f.depth + Math.sin(t + f.phase) * 0.015, GZ + Math.sin(a) * r);
+    f.fish.rotation.y = -a - Math.sign(f.speed) * Math.PI / 2;
+    f.tail.rotation.y = Math.sin(t * 9 + f.phase) * 0.45;
+  }
+}
+
+// ---- Height of the ground under your feet (the pool has two steps down) ----
+function floorHeight(x, z) {
+  const d = Math.max(Math.abs(x), Math.abs(z - PZ));
+  return d < 0.8 ? -0.45 : d < 1.05 ? -0.3 : d < 1.3 ? -0.15 : 0;
+}
+const feet = new THREE.Vector3();
+function settle(dt) {
+  camera.getWorldPosition(feet);
+  const goal = EXTRA_HEIGHT + floorHeight(feet.x, feet.z);
+  rig.position.y += (goal - rig.position.y) * Math.min(1, dt * 8);   // ease up and down
+}
+
 // ---- Walking: left stick walks, right stick snap-turns, B leaves VR (WASD and Q/E on a computer) ----
 const SPEED = 1.5;                               // metres per second
 const TURN = Math.PI / 6;                        // 30 degrees
@@ -1270,7 +1403,6 @@ function furniture(x, z) {
   const near = (cx, cz, hw, hd, m = M) => Math.abs(x - cx) < hw + m && Math.abs(z - cz) < hd + m;
   const round = (cx, cz, r, m = M) => Math.hypot(x - cx, z - cz) < r + m;
   return [-1.55, 1.55].some(px => round(px, ZF + 0.35, 0.16, 0.18)) ||
-    near(0, PZ, 1.3, 1.3) ||                // pool
     near(DX, DZ, 0.5, 0.75, 0.15) || near(DX + 0.85, DZ, 0.25, 0.25, 0.15) || near(SX, ZS, 0.2, 0.83) ||
     [-1.6, 1.6].some(cx => [PZ - 1.6, PZ + 1.6].some(cz => round(cx, cz, 0.25))) ||
     round(0, GZ, 1.0) || bushes.some(([bx, bz]) => round(bx, bz, 0.55)) ||
@@ -1350,9 +1482,12 @@ for (const list of batches.values()) {
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  locomote(Math.min(clock.getDelta(), 0.05));
+  const dt = Math.min(clock.getDelta(), 0.05);
+  locomote(dt);
+  settle(dt);
   splash(clock.elapsedTime);
   drift(clock.elapsedTime);
+  swim(clock.elapsedTime);
   const t = clock.elapsedTime;
   flameTime.value = t % 600;
   const flicker = 1 + 0.07 * Math.sin(t * 9.1) + 0.05 * Math.sin(t * 23.7);
