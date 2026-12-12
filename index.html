@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roman Domus - Test Room</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+  #note { position: fixed; top: 12px; left: 12px; color: #fff; font: 16px sans-serif;
+          background: rgba(0,0,0,.6); padding: 8px 12px; border-radius: 6px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="note">Domus test room. In the headset, press "Enter VR" at the bottom.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8ec5ee);   // sky seen through the roof
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 100);
+camera.position.set(0, 1.6, 1.5);               // headset overrides this in VR
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+scene.add(new THREE.HemisphereLight(0xfff4e0, 0x8a6a50, 1.8));
+const sun = new THREE.DirectionalLight(0xfff0d0, 1.2);
+sun.position.set(2, 6, 1);
+scene.add(sun);
+
+const mat = color => new THREE.MeshLambertMaterial({ color });
+const plaster = mat(0xe8dcc0), red = mat(0x8e2a1e), stone = mat(0xd9d3c7),
+      wood = mat(0x5a3a22), water = mat(0x2f7f8f);
+
+function add(geometry, material, x, y, z) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  return mesh;
+}
+const box = (w, h, d, m, x, y, z) => add(new THREE.BoxGeometry(w, h, d), m, x, y, z);
+
+// Room: 9 x 9 metres, centred a little ahead of where you start
+const SIZE = 9, H = 4, CZ = -1.5, HALF = SIZE / 2;
+
+// Checkered mosaic floor, drawn in code
+const c = document.createElement('canvas');
+c.width = c.height = 128;
+const g = c.getContext('2d');
+g.fillStyle = '#d8cdb4'; g.fillRect(0, 0, 128, 128);
+g.fillStyle = '#3b332d'; g.fillRect(0, 0, 64, 64); g.fillRect(64, 64, 64, 64);
+const tiles = new THREE.CanvasTexture(c);
+tiles.wrapS = tiles.wrapT = THREE.RepeatWrapping;
+tiles.repeat.set(9, 9);
+tiles.colorSpace = THREE.SRGBColorSpace;
+add(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshLambertMaterial({ map: tiles }), 0, 0, CZ)
+  .rotation.x = -Math.PI / 2;
+
+// Walls: red lower band, cream plaster above
+for (let i = 0; i < 4; i++) {
+  const wall = new THREE.Group();
+  const low = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, 1.4), red);
+  low.position.set(0, 0.7, -HALF);
+  const high = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, H - 1.4), plaster);
+  high.position.set(0, 1.4 + (H - 1.4) / 2, -HALF);
+  wall.add(low, high);
+  wall.rotation.y = i * Math.PI / 2;
+  wall.position.z = CZ;
+  scene.add(wall);
+}
+
+// Roof with a square opening (compluvium) above the pool
+const PZ = -2, HOLE = 2.6, side = (SIZE - HOLE) / 2;
+const front = CZ - HALF, back = CZ + HALF;
+const nearEdge = PZ + HOLE / 2, farEdge = PZ - HOLE / 2;
+box(SIZE, 0.15, farEdge - front, wood, 0, H, (front + farEdge) / 2);
+box(SIZE, 0.15, back - nearEdge, wood, 0, H, (nearEdge + back) / 2);
+box(side, 0.15, HOLE, wood, -(HOLE + side) / 2, H, PZ);
+box(side, 0.15, HOLE, wood,  (HOLE + side) / 2, H, PZ);
+
+// Rain pool (impluvium) with a stone rim
+add(new THREE.PlaneGeometry(2.2, 2.2), water, 0, 0.05, PZ).rotation.x = -Math.PI / 2;
+for (const s of [-1, 1]) {
+  box(2.6, 0.2, 0.2, stone, 0, 0.1, PZ + s * 1.2);
+  box(0.2, 0.2, 2.2, stone, s * 1.2, 0.1, PZ);
+}
+
+// Four columns at the pool corners
+for (const x of [-1.6, 1.6]) for (const z of [PZ - 1.6, PZ + 1.6]) {
+  add(new THREE.CylinderGeometry(0.18, 0.22, H - 0.3, 20), stone, x, H / 2, z);
+  box(0.55, 0.15, 0.55, stone, x, 0.075, z);
+  box(0.55, 0.15, 0.55, stone, x, H - 0.15, z);
+}
+
+// A doorway on the far wall, a hint of the next room
+box(1.4, 2.6, 0.05, mat(0x1d140e), 0, 1.3, front + 0.03);
+box(1.7, 0.2, 0.15, stone, 0, 2.7, front + 0.08);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+</script>
+</body>
+</html>
