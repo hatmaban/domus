@@ -21,6 +21,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xf2c48a);   // late afternoon sky
@@ -57,7 +58,9 @@ sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
 
-const mat = color => new THREE.MeshLambertMaterial({ color });
+const palette = new Map();
+const mat = color => palette.get(color) ??
+  palette.set(color, new THREE.MeshLambertMaterial({ color })).get(color);
 const plaster = mat(0xe8dcc0), red = mat(0x8e2a1e), gold = mat(0xc99a45), stone = mat(0xd9d3c7),
       wood = mat(0x5a3a22), water = mat(0x3d6f6a);
 
@@ -198,7 +201,7 @@ const U = x => (x + HALF) / SIZE;
 piece(fresco, -HALF, -DW, 0, H, U(-HALF), U(-DW), 0, 1, FAR);
 piece(fresco, DW, HALF, 0, H, U(DW), U(HALF), 0, 1, FAR);
 piece(fresco, -DW, DW, DH, H, U(-DW), U(DW), DH / H, 1, FAR);
-for (let i = 1; i < 4; i++) {
+for (const i of [2]) {
   const pivot = new THREE.Group();
   const wall = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, H), fresco);
   wall.position.set(0, H / 2, -HALF);
@@ -208,6 +211,30 @@ for (let i = 1; i < 4; i++) {
   pivot.position.z = CZ;
   scene.add(pivot);
 }
+
+// ---- A wall running front to back at x, facing +x (face = 1) or -x, with doorways ----
+// doors: [centre z, width, height]
+function wallZ(material, x, z0, z1, h, face, doors = [], cast = true) {
+  const len = z1 - z0;
+  const u = z => face > 0 ? (z1 - z) / len : (z - z0) / len;
+  const part = (a, b, y0, y1) => {
+    const [u0, u1] = [u(a), u(b)].sort((p, q) => p - q);
+    const m = piece(material, -(b - a) / 2, (b - a) / 2, y0, y1, u0, u1, y0 / h, y1 / h, 0, face * Math.PI / 2);
+    m.position.set(x, (y0 + y1) / 2, (a + b) / 2);
+    m.castShadow = cast;
+  };
+  let z = z0;
+  for (const [c, w, dh] of [...doors].sort((p, q) => p[0] - q[0])) {
+    part(z, c - w / 2, 0, h);
+    part(c - w / 2, c + w / 2, dh, h);
+    z = c + w / 2;
+  }
+  part(z, z1, 0, h);
+}
+const doorFrame = (x, c, w, h) => {
+  for (const s of [-1, 1]) box(0.3, h, 0.14, stone, x, h / 2, c + s * (w / 2 + 0.04));
+  box(0.34, 0.2, w + 0.4, stone, x, h + 0.07, c);
+};
 
 // Roof with a square opening (compluvium) above the pool
 const PZ = -2, HOLE = 2.6, side = (SIZE - HOLE) / 2;
@@ -253,7 +280,7 @@ const studyFloor = paint(512, 512, g => {
   g.strokeStyle = '#2c221d'; g.lineWidth = 22; g.strokeRect(24, 24, 464, 464);
 });
 add(new THREE.PlaneGeometry(SW * 2, SD), studyFloor, 0, 0.002, SZ).rotation.x = -Math.PI / 2;
-box(SW * 2 + 0.2, 0.12, SD - 0.1, wood, 0, SH + 0.06, SZ);
+box(SW * 2 + 0.2, 0.12, SD - 0.02, wood, 0, SH + 0.06, SZ);
 for (let z = FAR - 0.5; z > END; z -= 0.9) box(SW * 2, 0.14, 0.14, wood, 0, SH - 0.07, z);
 
 // Walls: the middle panels of the atrium painting, at a matching scale
@@ -352,10 +379,8 @@ add(new THREE.PlaneGeometry(GW * 2, GL), ground, 0, 0.001, GZ).rotation.x = -Mat
 
 // Outer walls, and the back of the house with its doorway
 piece(gardenWall, -GW, GW, 0, GH, 0, 1, 0, 1, GEND);
-for (const s of [-1, 1]) {
-  const w = piece(gardenWall, -GL / 2, GL / 2, 0, GH, 0, 1, 0, 1, 0, -s * Math.PI / 2);
-  w.position.set(s * GW, GH / 2, GZ);
-}
+wallZ(gardenWall, -GW, GZ - GL / 2, GZ + GL / 2, GH, 1);
+wallZ(gardenWall, GW, GZ - GL / 2, GZ + GL / 2, GH, -1, [[GZ, 2.4, 2.7]]);
 const BH = 4.2, BZ = END - 0.02;
 piece(gardenWall, -GW, -DW, 0, BH, 0, 0.4, 0, 1, BZ, Math.PI);
 piece(gardenWall, DW, GW, 0, BH, 0.6, 1, 0, 1, BZ, Math.PI);
@@ -363,11 +388,12 @@ piece(gardenWall, -DW, DW, GD, BH, 0.4, 0.6, GD / BH, 1, BZ, Math.PI);
 
 // Covered walkway: tiled roof on a ring of columns
 const tile = mat(0x9c4a2c), IN = 1.5;
-for (const z of [END - IN / 2, GEND + IN / 2]) box(GW * 2, 0.16, IN, tile, 0, GH, z);
+box(GW * 2, 0.16, IN - 0.05, tile, 0, GH, END - 0.03 - (IN - 0.05) / 2);  // stops short of the study wall
+box(GW * 2, 0.16, IN, tile, 0, GH, GEND + IN / 2);
 for (const s of [-1, 1]) box(IN, 0.16, GL - IN * 2, tile, s * (GW - IN / 2), GH, GZ);
 const posts = [];
 for (const x of [-3.5, -1.3, 1.3, 3.5]) for (const z of [END - IN, GEND + IN]) posts.push([x, z]);
-for (const x of [-3.5, 3.5]) for (const z of [GZ - 1.75, GZ, GZ + 1.75]) posts.push([x, z]);
+for (const x of [-3.5, 3.5]) for (const z of x < 0 ? [GZ - 1.75, GZ, GZ + 1.75] : [GZ - 1.75, GZ + 1.75]) posts.push([x, z]);
 for (const [x, z] of posts) {
   add(new THREE.CylinderGeometry(0.15, 0.18, GH, 16), stone, x, GH / 2, z);
   add(new THREE.CylinderGeometry(0.172, 0.186, 1.0, 16), red, x, 0.55, z);
@@ -421,6 +447,221 @@ function splash(time) {
   dropGeo.attributes.position.needsUpdate = true;
 }
 
+// ---- Things you cannot walk through ----
+const solids = [], rounds = [];                  // [x, z, half width, half depth] and [x, z, radius]
+
+// Lamps: a bronze stand, a flame and a soft halo
+const bronze2 = mat(0x8a6a30), flames = [];
+const haloCanvas = document.createElement('canvas');
+haloCanvas.width = haloCanvas.height = 64;
+{
+  const g = haloCanvas.getContext('2d'), r = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,190,90,0.75)'); r.addColorStop(1, 'rgba(255,150,50,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+}
+const halo = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(haloCanvas),
+  blending: THREE.AdditiveBlending, depthWrite: false });
+function lamp(x, z, h = 1.35) {
+  add(new THREE.ConeGeometry(0.16, 0.14, 12), bronze2, x, 0.07, z);
+  add(new THREE.CylinderGeometry(0.018, 0.025, h, 8), bronze2, x, h / 2, z);
+  add(new THREE.CylinderGeometry(0.1, 0.04, 0.07, 16), bronze2, x, h, z);
+  const f = add(new THREE.ConeGeometry(0.03, 0.11, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffc552 }), x, h + 0.09, z);
+  f.userData.live = true;
+  flames.push(f);
+  const glow = new THREE.Sprite(halo);
+  glow.position.set(x, h + 0.1, z);
+  glow.scale.setScalar(0.55);
+  scene.add(glow);
+  rounds.push([x, z, 0.12]);
+}
+for (const x of [-3.7, 3.7]) for (const z of [FAR + 0.45, CZ + HALF - 0.5]) lamp(x, z);
+
+// Painted walls for the smaller rooms
+const roomPaint = (main, second) => paint(1024, 768, g => {
+  rect(g, '#e6d3ac', 0, 0, 1024, 768);
+  rect(g, main, 0, 170, 1024, 420);
+  for (let k = 0; k < 3; k++) {
+    const x = k * 341 + 30;
+    g.strokeStyle = '#e8c56e'; g.lineWidth = 6; g.strokeRect(x, 200, 281, 360);
+    g.fillStyle = second; g.beginPath(); g.arc(x + 140, 350, 62, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#e8c56e';
+    for (let n = 0; n < 8; n++) {
+      g.beginPath();
+      g.ellipse(x + 140 + 30 * Math.cos(n * 0.785), 350 + 30 * Math.sin(n * 0.785), 22, 8, n * 0.785, 0, 7);
+      g.fill();
+    }
+    rect(g, second, x + 30, 60, 221, 70);
+  }
+  rect(g, '#d8b25c', 0, 150, 1024, 20);
+  rect(g, '#241713', 0, 590, 1024, 178);
+  rect(g, '#d8b25c', 0, 590, 1024, 10);
+  for (let k = 0; k < 8; k++) rect(g, k % 2 ? '#6b3c30' : '#57513a', k * 128 + 14, 625, 100, 115);
+});
+
+// ---- Four bedrooms (cubicula) off the atrium ----
+const bedWalls = [roomPaint('#8f2418', '#3a140e'), roomPaint('#c8922f', '#8f2418')];
+const bedFloor = mat(0xb08a66), linen = mat(0xe9ddc0), BH2 = 3, BD = 3;
+const DOORS = [-3.5, 0.5], SPANS = [[-5.6, -1.65], [-1.35, 2.6]];
+for (const s of [-1, 1]) {
+  wallZ(fresco, s * HALF, FAR, CZ + HALF, H, -s, DOORS.map(c => [c, 1.2, 2.4]), false);
+  DOORS.forEach((c, i) => {
+    const [z0, z1] = SPANS[i], zm = (z0 + z1) / 2, x0 = s * (HALF + 0.02), x1 = s * (HALF + BD);
+    const paintMat = bedWalls[(i + (s > 0 ? 1 : 0)) % 2];
+    doorFrame(s * HALF, c, 1.2, 2.4);
+    wallZ(paintMat, x0, z0, z1, BH2, s, [[c, 1.2, 2.4]]);
+    wallZ(paintMat, x1, z0, z1, BH2, -s);
+    piece(paintMat, Math.min(x0, x1), Math.max(x0, x1), 0, BH2, 0, 1, 0, 1, z0);
+    piece(paintMat, Math.min(x0, x1), Math.max(x0, x1), 0, BH2, 0, 1, 0, 1, z1, Math.PI);
+    add(new THREE.PlaneGeometry(BD, z1 - z0), bedFloor, (x0 + x1) / 2, 0.003, zm).rotation.x = -Math.PI / 2;
+    box(BD + 0.3, 0.1, z1 - z0 + 0.2, wood, (x0 + x1) / 2 + s * 0.15, BH2 + 0.05, zm);   // overlaps the walls
+
+    const bx = x1 - s * 0.58;                    // bed along the outer wall
+    box(1.0, 0.14, 2.1, wood, bx, 0.42, zm);
+    box(0.94, 0.14, 2.02, linen, bx, 0.56, zm);
+    box(0.96, 0.05, 1.2, i ? gold : red, bx, 0.65, zm + 0.38);
+    box(0.7, 0.14, 0.4, linen, bx, 0.7, zm - 0.72);
+    box(1.0, 0.4, 0.07, wood, bx, 0.68, zm - 1.05);
+    for (const a of [-0.42, 0.42]) for (const b of [-0.95, 0.95])
+      add(new THREE.CylinderGeometry(0.045, 0.03, 0.36, 10), bronze2, bx + a, 0.18, zm + b);
+    solids.push([bx, zm, 0.5, 1.07]);
+    const cx = s * (HALF + 0.75), cz = z1 - 0.32;                       // clothes chest
+    box(0.8, 0.45, 0.42, wood, cx, 0.225, cz);
+    box(0.84, 0.06, 0.46, bronze2, cx, 0.46, cz);
+    solids.push([cx, cz, 0.42, 0.23]);
+    lamp(x1 - s * 0.4, z0 + 0.3, 1.1);
+  });
+}
+
+// ---- Dining room (triclinium) off the garden ----
+const dineWall = roomPaint('#1d1614', '#8f2418');
+const TX0 = GW + 0.02, TX1 = GW + 6, TZ0 = GZ - 3, TZ1 = GZ + 3, TH = 3.5, TX = GW + 3.4;
+wallZ(dineWall, TX0, TZ0, TZ1, TH, 1, [[GZ, 2.4, 2.7]]);
+wallZ(dineWall, TX1, TZ0, TZ1, TH, -1);
+piece(dineWall, TX0, TX1, 0, TH, 0, 1, 0, 1, TZ0);
+piece(dineWall, TX0, TX1, 0, TH, 0, 1, 0, 1, TZ1, Math.PI);
+doorFrame(GW, GZ, 2.4, 2.7);
+const dineFloor = paint(1024, 1024, g => {
+  rect(g, '#cfc0a0', 0, 0, 1024, 1024);
+  for (let n = 0; n < 24000; n++)
+    rect(g, ['#bfae8c', '#ddd0b4', '#8f2418', '#2c221d'][n % 40 ? n % 2 : 2 + (n / 40) % 2],
+      rand() * 1024, rand() * 1024, 7, 7);
+  for (const [color, m, w] of [['#2c221d', 40, 30], ['#8f2418', 90, 14]]) {
+    g.strokeStyle = color; g.lineWidth = w; g.strokeRect(m, m, 1024 - 2 * m, 1024 - 2 * m);
+  }
+});
+add(new THREE.PlaneGeometry(TX1 - TX0, 6), dineFloor, (TX0 + TX1) / 2, 0.003, GZ).rotation.x = -Math.PI / 2;
+box(TX1 - TX0 + 0.3, 0.12, 6.4, wood, (TX0 + TX1) / 2 + 0.15, TH + 0.06, GZ);
+
+// Three couches around a low table, open towards the door
+function couch(x, z, w, d) {
+  box(w, 0.16, d, wood, x, 0.36, z);
+  box(w - 0.08, 0.14, d - 0.08, red, x, 0.51, z);
+  for (const a of [-1, 1]) for (const b of [-1, 1])
+    add(new THREE.CylinderGeometry(0.06, 0.04, 0.3, 10), bronze2,
+      x + a * (w / 2 - 0.1), 0.15, z + b * (d / 2 - 0.1));
+  solids.push([x, z, w / 2, d / 2]);
+}
+couch(TX + 1.6, GZ, 0.9, 2.3);
+couch(TX + 0.1, GZ - 1.75, 2.0, 0.9);
+couch(TX + 0.1, GZ + 1.75, 2.0, 0.9);
+for (const [x, z] of [[TX + 1.7, GZ - 0.75], [TX - 0.6, GZ - 1.85], [TX - 0.6, GZ + 1.85]]) {
+  const c = add(new THREE.CylinderGeometry(0.16, 0.16, 0.6, 16), gold, x, 0.72, z);   // bolsters
+  c.rotation.x = Math.abs(x - TX - 1.7) < 0.1 ? 0 : Math.PI / 2;
+  if (c.rotation.x === 0) c.rotation.z = Math.PI / 2;
+}
+add(new THREE.CylinderGeometry(0.65, 0.65, 0.06, 32), wood, TX, 0.55, GZ);
+add(new THREE.CylinderGeometry(0.08, 0.2, 0.52, 12), bronze2, TX, 0.26, GZ);
+add(new THREE.CylinderGeometry(0.22, 0.14, 0.08, 24), bronze2, TX, 0.62, GZ);
+for (let n = 0; n < 16; n++) {                   // fruit
+  const a = n * 2.4, r = 0.035 * Math.sqrt(n);
+  add(new THREE.SphereGeometry(0.05, 10, 8), mat([0x8e1f2c, 0xd9a02b, 0x5f7d2e, 0x4a2350][n % 4]),
+    TX + r * Math.cos(a), 0.7 + (n < 5 ? 0.06 : 0), GZ + r * Math.sin(a));
+}
+for (let n = 0; n < 6; n++) {                    // cups and bread
+  const a = n * Math.PI / 3;
+  add(new THREE.CylinderGeometry(0.04, 0.025, 0.1, 12), bronze2, TX + 0.48 * Math.cos(a), 0.63, GZ + 0.48 * Math.sin(a));
+  if (n % 2) add(new THREE.CylinderGeometry(0.08, 0.09, 0.045, 14), mat(0xb9813f),
+    TX + 0.4 * Math.cos(a + 0.5), 0.6, GZ + 0.4 * Math.sin(a + 0.5));
+}
+rounds.push([TX, GZ, 0.65]);
+for (const x of [TX0 + 0.4, TX1 - 0.4]) for (const z of [TZ0 + 0.4, TZ1 - 0.4]) lamp(x, z, 1.5);
+const dineGlow = new THREE.PointLight(0xffb660, 5, 8);
+dineGlow.position.set(TX, 2.4, GZ);
+scene.add(dineGlow);
+
+// ---- Scroll cupboard (armarium) in the study ----
+const AX = -SW + 0.22, AZ = FAR - 2.0;
+box(0.04, 2.1, 1.7, wood, -SW + 0.04, 1.05, AZ);
+for (const z of [-0.85, 0, 0.85]) box(0.4, 2.1, 0.05, wood, AX, 1.05, AZ + z);
+for (let n = 0; n < 5; n++) {
+  const y = 0.12 + n * 0.49;
+  box(0.44, 0.05, 1.76, wood, AX, y, AZ);
+  if (n === 4) break;
+  for (let k = 0; k < 60; k++) {                 // stacks of scrolls, ends facing out
+    const col = k % 12, row = Math.floor(k / 12), z = AZ - 0.77 + col * 0.14 + (col > 5 ? 0.0 : -0.01);
+    if (rand() < 0.25 + row * 0.15) continue;
+    add(new THREE.CylinderGeometry(0.038, 0.038, 0.3, 10), mat([0xe3d2a4, 0xd6bf8a, 0xcbb07c][k % 3]),
+      AX - 0.02, y + 0.065 + row * 0.072, z + (row % 2) * 0.035).rotation.z = Math.PI / 2;
+    if (rand() < 0.3) box(0.02, 0.035, 0.03, red, AX + 0.14, y + 0.065 + row * 0.072, z + (row % 2) * 0.035);
+  }
+}
+box(0.5, 0.12, 1.86, wood, AX, 2.16, AZ);
+solids.push([AX, AZ, 0.22, 0.9]);
+add(new THREE.SphereGeometry(0.13, 18, 14), mat(0xd9d3c7), AX, 2.45, AZ);            // a bust on top
+add(new THREE.CylinderGeometry(0.07, 0.17, 0.16, 16), stone, AX, 2.29, AZ);
+
+// ---- Marble statues in the garden ----
+const marble = mat(0xe6e1d6);
+function drapery(height) {                       // a robe with vertical folds
+  const pts = [[0.21, 0], [0.19, 0.25], [0.165, 0.55], [0.15, 0.8], [0.19, 1.05], [0.2, 1.14], [0.07, 1.22]]
+    .map(([r, y]) => new THREE.Vector2(r, y * height));
+  const geo = new THREE.LatheGeometry(pts, 48), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), a = Math.atan2(z, x), low = 1 - Math.min(p.getY(i) / 1.3, 1);
+    const k = 1 + 0.11 * Math.sin(a * 11 + p.getY(i) * 3) * (0.35 + low);
+    p.setX(i, x * k); p.setZ(i, z * k * 0.78);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+function limb(a, b, r) {
+  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), d = to.clone().sub(from);
+  const m = add(new THREE.CapsuleGeometry(r, d.length(), 4, 10), marble, 0, 0, 0);
+  m.position.copy(from).addScaledVector(d, 0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+}
+function statue(x, z, pose) {
+  box(0.56, 0.1, 0.56, stone, x, 0.05, z);
+  box(0.44, 0.66, 0.44, stone, x, 0.43, z);
+  box(0.54, 0.09, 0.54, stone, x, 0.8, z);
+  const y = 0.845, at = (dx, dy, dz) => [x + dx, y + dy, z + dz];
+  add(drapery(1), marble, x, y, z);
+  add(new THREE.SphereGeometry(0.105, 20, 16), marble, x, y + 1.34, z).scale.set(0.92, 1.12, 0.95);
+  limb(at(0, 1.18, 0), at(0, 1.28, 0), 0.045);
+  add(new THREE.SphereGeometry(0.112, 16, 12, 0, Math.PI * 2, 0, 1.3), stone, x, y + 1.37, z - 0.012).rotation.x = -0.35;
+  if (pose === 0) {                              // speaker with a raised hand
+    limb(at(0.18, 1.08, 0), at(0.28, 0.9, 0.1), 0.045); limb(at(0.28, 0.9, 0.1), at(0.3, 1.18, 0.22), 0.035);
+    limb(at(-0.18, 1.08, 0), at(-0.2, 0.62, 0.06), 0.042);
+  } else if (pose === 1) {                       // carrying a jar on the shoulder
+    limb(at(0.18, 1.08, 0), at(0.34, 1.12, 0.05), 0.045); limb(at(0.34, 1.12, 0.05), at(0.27, 1.38, 0.04), 0.035);
+    add(new THREE.SphereGeometry(0.11, 16, 12), stone, ...at(0.23, 1.38, 0)).scale.y = 1.35;
+    add(new THREE.CylinderGeometry(0.045, 0.035, 0.1, 12), stone, ...at(0.23, 1.55, 0));
+    limb(at(-0.18, 1.08, 0), at(-0.21, 0.62, 0.04), 0.042);
+  } else if (pose === 2) {                       // holding a scroll
+    for (const s of [-1, 1]) { limb(at(s * 0.18, 1.08, 0), at(s * 0.23, 0.82, 0.08), 0.043);
+      limb(at(s * 0.23, 0.82, 0.08), at(s * 0.07, 0.88, 0.2), 0.034); }
+    add(new THREE.CylinderGeometry(0.035, 0.035, 0.24, 12), stone, ...at(0, 0.89, 0.21)).rotation.z = Math.PI / 2;
+  } else {                                       // laurel wreath, hand on heart
+    add(new THREE.TorusGeometry(0.108, 0.018, 8, 24), stone, ...at(0, 1.4, 0)).rotation.x = Math.PI / 2 - 0.2;
+    limb(at(0.18, 1.08, 0), at(0.23, 0.82, 0.08), 0.043); limb(at(0.23, 0.82, 0.08), at(0, 0.98, 0.18), 0.034);
+    limb(at(-0.18, 1.08, 0), at(-0.21, 0.62, 0.04), 0.042);
+  }
+  solids.push([x, z, 0.27, 0.27]);
+}
+[[-1.25, END - 2.4], [1.25, END - 2.4], [-1.25, GEND + 2.4], [1.25, GEND + 2.4]]
+  .forEach(([x, z], i) => statue(x, z, i));
+
 // ---- Sky: a painted dome around the house, seen through the roof opening ----
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
@@ -455,45 +696,67 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), skyMat);
 sky.renderOrder = 1;                             // draw last, only where the roof is open
 scene.add(sky);
 
-// ---- Walking: right stick hops, left stick snap-turns (WASD and Q/E on a computer) ----
-const HOP = 0.6;                                 // metres per hop
-const HOP_EVERY = 0.35;                          // seconds between hops while the stick is held
+// ---- Walking: left stick walks, right stick snap-turns, B leaves VR (WASD and Q/E on a computer) ----
+const SPEED = 1.5;                               // metres per second
 const TURN = Math.PI / 6;                        // 30 degrees
 const keys = {};
 addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
 addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
 
-function blocked(x, z) {
-  const M = 0.3;                                 // personal space
-  const atrium = Math.abs(x) <= HALF - M && z >= FAR + M && z <= CZ + HALF - M;
-  const door = Math.abs(x) <= DW - 0.25 && Math.abs(z - FAR) <= 0.6;
-  const study = Math.abs(x) <= SW - M && z >= END + M && z <= FAR - M;
-  const door2 = Math.abs(x) <= DW - 0.35 && Math.abs(z - END) <= 0.6;
-  const garden = Math.abs(x) <= GW - M && z >= GEND + M && z <= END - M;
-  if (!(atrium || door || study || door2 || garden)) return true;
-  if (Math.hypot(x, z - GZ) < 1.0 + M) return true;                              // fountain
-  if (bushes.some(([bx, bz]) => Math.hypot(x - bx, z - bz) < 0.55 + M)) return true;
-  if (posts.some(([px, pz]) => Math.hypot(x - px, z - pz) < 0.2 + M)) return true;
-  const near = (cx, cz, hw, hd) => Math.abs(x - cx) < hw + M && Math.abs(z - cz) < hd + M;
-  if (near(0, PZ, 1.3, 1.3)) return true;        // pool
-  if (near(DX, DZ, 0.5, 0.75) || near(DX + 0.85, DZ, 0.25, 0.25)) return true;   // table, stool
-  if (near(SX, ZS, 0.2, 0.83)) return true;      // shelves
-  return [-1.6, 1.6].some(cx => [PZ - 1.6, PZ + 1.6].some(cz =>
-    Math.hypot(x - cx, z - cz) < 0.25 + M));                                     // columns
+const M = 0.3;                                   // personal space
+const floors = [                                 // where you may stand: [x from, x to, z from, z to]
+  [-HALF + M, HALF - M, FAR + M, CZ + HALF - M], // atrium
+  [-DW + 0.25, DW - 0.25, FAR - 0.6, FAR + 0.6],
+  [-SW + M, SW - M, END + M, FAR - M],           // study
+  [-DW + 0.35, DW - 0.35, END - 0.6, END + 0.6],
+  [-GW + M, GW - M, GEND + M, END - M],          // garden
+  [GW - 0.6, GW + 0.6, GZ - 0.9, GZ + 0.9],      // dining room doorway
+  [TX0 + M, TX1 - M, TZ0 + M, TZ1 - M]           // dining room
+];
+for (const s of [-1, 1]) DOORS.forEach((c, i) => {
+  const [a, b] = [s * (HALF + M), s * (HALF + BD - M)].sort((p, q) => p - q);
+  floors.push([s * HALF - 0.6, s * HALF + 0.6, c - 0.35, c + 0.35]);
+  floors.push([a, b, SPANS[i][0] + M, SPANS[i][1] - M]);
+});
+// How far a point is outside the floor areas (0 means inside)
+const outside = (x, z) => Math.min(...floors.map(([x0, x1, z0, z1]) =>
+  Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, z - z1, 0))));
+
+function furniture(x, z) {
+  const near = (cx, cz, hw, hd, m = M) => Math.abs(x - cx) < hw + m && Math.abs(z - cz) < hd + m;
+  const round = (cx, cz, r, m = M) => Math.hypot(x - cx, z - cz) < r + m;
+  return near(0, PZ, 1.3, 1.3) ||                // pool
+    near(DX, DZ, 0.5, 0.75, 0.15) || near(DX + 0.85, DZ, 0.25, 0.25, 0.15) || near(SX, ZS, 0.2, 0.83) ||
+    [-1.6, 1.6].some(cx => [PZ - 1.6, PZ + 1.6].some(cz => round(cx, cz, 0.25))) ||
+    round(0, GZ, 1.0) || bushes.some(([bx, bz]) => round(bx, bz, 0.55)) ||
+    posts.some(([px, pz]) => round(px, pz, 0.2)) ||
+    solids.some(o => near(...o, 0.18)) || rounds.some(o => round(...o, 0.18));
+}
+
+// May the game move you from (x0, z0) to (x, z)?
+function allowed(x, z, x0, z0) {
+  const out = outside(x, z);
+  // if you have physically stepped into a wall, you may only move back towards the room
+  if (out > 0 && out >= outside(x0, z0)) return false;
+  return !furniture(x, z) || furniture(x0, z0);
 }
 
 const head = new THREE.Vector3(), ahead = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-let turnReady = true, hopWait = 0;
+let turnReady = true;
 
 function locomote(dt) {
   let mx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
   let my = (keys.w ? 1 : 0) - (keys.s ? 1 : 0);
   let turn = (keys.e ? 1 : 0) - (keys.q ? 1 : 0);
   for (const src of renderer.xr.getSession()?.inputSources ?? []) {
+    if (src.handedness === 'right' && src.gamepad?.buttons[5]?.pressed) {        // B button
+      renderer.xr.getSession().end();
+      return;
+    }
     const axes = src.gamepad?.axes;
     if (!axes || axes.length < 4) continue;
-    if (src.handedness === 'right' && Math.hypot(axes[2], axes[3]) > 0.15) { mx = axes[2]; my = -axes[3]; }
-    if (src.handedness === 'left' && Math.abs(axes[2]) > 0.2) turn = axes[2];
+    if (src.handedness === 'left' && Math.hypot(axes[2], axes[3]) > 0.15) { mx = axes[2]; my = -axes[3]; }
+    if (src.handedness === 'right' && Math.abs(axes[2]) > 0.2) turn = axes[2];
   }
 
   camera.getWorldPosition(head);
@@ -505,20 +768,14 @@ function locomote(dt) {
     rig.rotation.y += angle;
   }
 
-  if (Math.hypot(mx, my) < 0.5) { hopWait = 0; return; }
-  hopWait -= dt;
-  if (hopWait > 0) return;
-  hopWait = HOP_EVERY;
+  if (!mx && !my) return;
   camera.getWorldDirection(ahead);
   ahead.y = 0; ahead.normalize();
-  const k = HOP / 6 / Math.hypot(mx, my);
+  const k = SPEED * dt / Math.max(1, Math.hypot(mx, my));
   const dx = (ahead.x * my - ahead.z * mx) * k;
   const dz = (ahead.z * my + ahead.x * mx) * k;
-  const stuck = blocked(head.x, head.z);         // never trap someone who stepped in for real
-  for (let i = 0; i < 6; i++) {                  // check along the way so a hop can't skip a wall
-    if (stuck || !blocked(head.x + dx, head.z)) { rig.position.x += dx; head.x += dx; }
-    if (stuck || !blocked(head.x, head.z + dz)) { rig.position.z += dz; head.z += dz; }
-  }
+  if (allowed(head.x + dx, head.z, head.x, head.z)) { rig.position.x += dx; head.x += dx; }
+  if (allowed(head.x, head.z + dz, head.x, head.z)) rig.position.z += dz;
 }
 
 addEventListener('resize', () => {
@@ -526,10 +783,31 @@ addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
+scene.updateMatrixWorld(true);
+const batches = new Map();
+scene.traverse(o => {
+  if (!o.isMesh || o.isInstancedMesh || o.userData.live || o === sky) return;
+  const key = o.material.uuid + o.castShadow;
+  if (!batches.has(key)) batches.set(key, []);
+  batches.get(key).push(o);
+});
+for (const list of batches.values()) {
+  const parts = list.map(o => {
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    return g.applyMatrix4(o.matrixWorld);
+  });
+  const merged = new THREE.Mesh(mergeGeometries(parts), list[0].material);
+  merged.castShadow = list[0].castShadow;
+  merged.receiveShadow = true;
+  list.forEach(o => o.removeFromParent());
+  scene.add(merged);
+}
+
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   locomote(Math.min(clock.getDelta(), 0.05));
   splash(clock.elapsedTime);
+  flames.forEach((f, i) => f.scale.y = 1 + 0.15 * Math.sin(clock.elapsedTime * 11 + i * 2));
   renderer.render(scene, camera);
 });
 </script>
