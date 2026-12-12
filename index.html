@@ -17,13 +17,13 @@
 </script>
 </head>
 <body>
-<div id="note">Domus test room. In the headset, press "Enter VR" at the bottom.</div>
+<div id="note">The atrium at late afternoon. In the headset, press "Enter VR" at the bottom.</div>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8ec5ee);   // sky seen through the roof
+scene.background = new THREE.Color(0xf2c48a);   // late afternoon sky
 
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 100);
 camera.position.set(0, 1.6, 1.5);               // headset overrides this in VR
@@ -39,21 +39,32 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;          // nothing moves, so draw shadows once
+renderer.shadowMap.needsUpdate = true;
 document.body.appendChild(renderer.domElement);
 document.body.appendChild(VRButton.createButton(renderer));
 
-scene.add(new THREE.HemisphereLight(0xfff4e0, 0x8a6a50, 1.8));
-const sun = new THREE.DirectionalLight(0xfff0d0, 1.2);
-sun.position.set(2, 6, 1);
-scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xffe2bd, 0x7a4a30, 2.4));
+const sun = new THREE.DirectionalLight(0xffb45e, 2.4);   // low golden sun
+sun.position.set(4, 8, 2);
+sun.target.position.set(0, 2, -2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 25 });
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
 
 const mat = color => new THREE.MeshLambertMaterial({ color });
-const plaster = mat(0xe8dcc0), red = mat(0x8e2a1e), stone = mat(0xd9d3c7),
-      wood = mat(0x5a3a22), water = mat(0x2f7f8f);
+const plaster = mat(0xe8dcc0), red = mat(0x8e2a1e), gold = mat(0xc99a45), stone = mat(0xd9d3c7),
+      wood = mat(0x5a3a22), water = mat(0x3d6f6a);
 
 function add(geometry, material, x, y, z) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(x, y, z);
+  mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
   return mesh;
 }
@@ -62,30 +73,124 @@ const box = (w, h, d, m, x, y, z) => add(new THREE.BoxGeometry(w, h, d), m, x, y
 // Room: 9 x 9 metres, centred a little ahead of where you start
 const SIZE = 9, H = 4, CZ = -1.5, HALF = SIZE / 2;
 
-// Checkered mosaic floor, drawn in code
-const c = document.createElement('canvas');
-c.width = c.height = 128;
-const g = c.getContext('2d');
-g.fillStyle = '#d8cdb4'; g.fillRect(0, 0, 128, 128);
-g.fillStyle = '#3b332d'; g.fillRect(0, 0, 64, 64); g.fillRect(64, 64, 64, 64);
-const tiles = new THREE.CanvasTexture(c);
-tiles.wrapS = tiles.wrapT = THREE.RepeatWrapping;
-tiles.repeat.set(9, 9);
-tiles.colorSpace = THREE.SRGBColorSpace;
-add(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshLambertMaterial({ map: tiles }), 0, 0, CZ)
-  .rotation.x = -Math.PI / 2;
+// Textures are painted in code on a canvas
+let seed = 7;
+const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function paint(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return new THREE.MeshLambertMaterial({ map: t });
+}
+const rect = (g, color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h); };
 
-// Walls: red lower band, cream plaster above
+// Black and white mosaic with a key-pattern border
+const mosaic = paint(2048, 2048, g => {
+  const N = 256, T = 2048 / N;                  // 256 x 256 small stones
+  rect(g, '#8d8373', 0, 0, 2048, 2048);
+  const KEY = ['11111110','00000010','11111010','10001010','10111010','10100010','10111110','10000000'];
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const edge = Math.min(i, j, N - 1 - i, N - 1 - j);
+    let dark = (edge >= 4 && edge < 7) || (edge >= 27 && edge < 30);
+    if (edge >= 9 && edge < 25) {
+      const along = Math.min(j, N - 1 - j) === edge ? i : j;
+      dark = KEY[(edge - 9) >> 1][(along >> 1) % 8] === '1';
+    }
+    if (edge >= 34) {                            // small crosses in the field
+      const a = i % 16, b = j % 16;
+      dark = (a === 8 && b >= 7 && b <= 9) || (b === 8 && a >= 7 && a <= 9);
+    }
+    const v = (dark ? 42 : 214) + rand() * 24 - 12;
+    g.fillStyle = `rgb(${v}, ${v * 0.95}, ${v * 0.86})`;
+    g.fillRect(i * T, j * T, T - 1, T - 1);
+  }
+});
+add(new THREE.PlaneGeometry(SIZE, SIZE), mosaic, 0, 0, CZ).rotation.x = -Math.PI / 2;
+
+// Framed scene: a small countryside view with cypress trees and a shrine
+function scenery(g, x, y, w, h) {
+  rect(g, '#d8b25c', x - 14, y - 14, w + 28, h + 28);
+  rect(g, '#3a140e', x - 6, y - 6, w + 12, h + 12);
+  rect(g, '#e9c79a', x, y, w, h);
+  rect(g, '#b98e5e', x, y + h * 0.55, w, h * 0.45);
+  rect(g, '#7d8050', x, y + h * 0.72, w, h * 0.28);
+  for (let k = 0; k < 5; k++) {
+    g.fillStyle = '#3f4f2c';
+    g.beginPath();
+    g.ellipse(x + 20 + rand() * (w - 40), y + h * 0.56, 8, 34 + rand() * 24, 0, 0, 7);
+    g.fill();
+  }
+  const sx = x + w * 0.4, sy = y + h * 0.5;
+  rect(g, '#f1e5cc', sx, sy, 62, 44);
+  g.fillStyle = '#9c4a2c';
+  g.beginPath(); g.moveTo(sx - 8, sy); g.lineTo(sx + 31, sy - 26); g.lineTo(sx + 70, sy); g.fill();
+  for (let k = 0; k < 4; k++) rect(g, '#8a7556', sx + 7 + k * 15, sy + 6, 4, 38);
+}
+
+// One wall: black base, red and gold panels, painted columns, upper frieze
+const W = 2048, WH = 910;                        // 9 m x 4 m
+const fresco = paint(W, WH, g => {
+  rect(g, '#e6d3ac', 0, 0, W, WH);
+  const widths = [384, 384, 512, 384, 384];
+  let x = 0;
+  widths.forEach((w, i) => {
+    const main = i % 2 ? '#c8922f' : '#8f2418';
+    rect(g, main, x, 270, w, 430);
+    g.strokeStyle = '#f0d48a'; g.lineWidth = 5;
+    g.strokeRect(x + 36, 298, w - 72, 374);
+    if (i % 2) scenery(g, x + 92, 385, w - 184, 190);
+    else {                                       // hanging garland
+      g.strokeStyle = '#5d7038'; g.lineWidth = 9;
+      g.beginPath(); g.moveTo(x + 70, 340); g.quadraticCurveTo(x + w / 2, 440, x + w - 70, 340); g.stroke();
+      for (let k = 0; k <= 16; k++) {
+        const t = k / 16;
+        g.fillStyle = k % 4 ? '#7f9048' : '#d9a441';
+        g.beginPath();
+        g.arc(x + 70 + t * (w - 140), 340 + 200 * t * (1 - t) + rand() * 8, 9, 0, 7);
+        g.fill();
+      }
+    }
+    // frieze of painted arches above each panel
+    rect(g, i % 2 ? '#8f2418' : '#c8922f', x + 60, 60, w - 120, 170);
+    rect(g, '#e6d3ac', x + 90, 120, w - 180, 110);
+    g.beginPath(); g.fillStyle = '#e6d3ac';
+    g.ellipse(x + w / 2, 122, (w - 180) / 2, 45, 0, Math.PI, 0); g.fill();
+    x += w;
+  });
+  x = 0;
+  for (const w of [0, ...widths]) {              // slender painted columns
+    x += w;
+    rect(g, '#f1e2bb', x - 13, 40, 26, 660);
+    rect(g, '#a8844a', x + 3, 40, 10, 660);
+    rect(g, '#d8b25c', x - 26, 30, 52, 22);
+    rect(g, '#d8b25c', x - 26, 678, 52, 22);
+  }
+  rect(g, '#d8b25c', 0, 244, W, 26);             // cornice
+  rect(g, '#241713', 0, 700, W, 210);            // dark base
+  rect(g, '#d8b25c', 0, 700, W, 10);
+  for (let k = 0; k < 16; k++) {                 // faux marble blocks
+    const bx = k * 128 + 14;
+    rect(g, k % 2 ? '#6b3c30' : '#57513a', bx, 735, 100, 140);
+    g.strokeStyle = 'rgba(235,215,180,.35)'; g.lineWidth = 2;
+    for (let v = 0; v < 5; v++) {
+      g.beginPath(); g.moveTo(bx, 745 + rand() * 120);
+      g.bezierCurveTo(bx + 30, 735 + rand() * 140, bx + 70, 735 + rand() * 140, bx + 100, 745 + rand() * 120);
+      g.stroke();
+    }
+  }
+});
 for (let i = 0; i < 4; i++) {
-  const wall = new THREE.Group();
-  const low = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, 1.4), red);
-  low.position.set(0, 0.7, -HALF);
-  const high = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, H - 1.4), plaster);
-  high.position.set(0, 1.4 + (H - 1.4) / 2, -HALF);
-  wall.add(low, high);
-  wall.rotation.y = i * Math.PI / 2;
-  wall.position.z = CZ;
-  scene.add(wall);
+  const pivot = new THREE.Group();
+  const wall = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, H), fresco);
+  wall.position.set(0, H / 2, -HALF);
+  wall.receiveShadow = true;
+  pivot.add(wall);
+  pivot.rotation.y = i * Math.PI / 2;
+  pivot.position.z = CZ;
+  scene.add(pivot);
 }
 
 // Roof with a square opening (compluvium) above the pool
@@ -109,6 +214,8 @@ for (const x of [-1.6, 1.6]) for (const z of [PZ - 1.6, PZ + 1.6]) {
   add(new THREE.CylinderGeometry(0.18, 0.22, H - 0.3, 20), stone, x, H / 2, z);
   box(0.55, 0.15, 0.55, stone, x, 0.075, z);
   box(0.55, 0.15, 0.55, stone, x, H - 0.15, z);
+  add(new THREE.CylinderGeometry(0.212, 0.228, 1.2, 20), red, x, 0.75, z);   // painted lower shaft
+  add(new THREE.CylinderGeometry(0.215, 0.215, 0.08, 20), gold, x, 1.36, z);
 }
 
 // A doorway on the far wall, a hint of the next room
