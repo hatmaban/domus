@@ -48,11 +48,11 @@ document.body.appendChild(VRButton.createButton(renderer));
 
 scene.add(new THREE.HemisphereLight(0xffe2bd, 0x7a4a30, 2.4));
 const sun = new THREE.DirectionalLight(0xffb45e, 2.4);   // low golden sun
-sun.position.set(4, 8, 2);
-sun.target.position.set(0, 2, -2);
+sun.position.set(12, 20, 5);
+sun.target.position.set(0, 2, -7);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9, near: 1, far: 25 });
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, near: 1, far: 60 });
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.02;
 scene.add(sun, sun.target);
@@ -253,11 +253,14 @@ const studyFloor = paint(512, 512, g => {
   g.strokeStyle = '#2c221d'; g.lineWidth = 22; g.strokeRect(24, 24, 464, 464);
 });
 add(new THREE.PlaneGeometry(SW * 2, SD), studyFloor, 0, 0.002, SZ).rotation.x = -Math.PI / 2;
-box(SW * 2 + 0.2, 0.12, SD, wood, 0, SH + 0.06, SZ);
+box(SW * 2 + 0.2, 0.12, SD - 0.1, wood, 0, SH + 0.06, SZ);
 for (let z = FAR - 0.5; z > END; z -= 0.9) box(SW * 2, 0.14, 0.14, wood, 0, SH - 0.07, z);
 
 // Walls: the middle panels of the atrium painting, at a matching scale
-piece(fresco, -SW, SW, 0, SH, 0.22, 0.78, 0, 1, END);
+const GD = 2.5;                                  // garden door height
+piece(fresco, -SW, -DW, 0, SH, 0.22, 0.40, 0, 1, END);
+piece(fresco, DW, SW, 0, SH, 0.60, 0.78, 0, 1, END);
+piece(fresco, -DW, DW, GD, SH, 0.40, 0.60, GD / SH, 1, END);
 for (const s of [-1, 1]) {
   const w = piece(fresco, -SD / 2, SD / 2, 0, SH, 0.29, 0.71, 0, 1, 0, -s * Math.PI / 2);
   w.position.set(s * SW, SH / 2, SZ);
@@ -266,12 +269,13 @@ for (const s of [-1, 1]) {
 }
 piece(fresco, -DW, DW, DH, SH, 0.4, 0.6, DH / SH, 1, FAR - 0.01, Math.PI);
 
-// Closed folding doors to the garden (opened in a later step)
-for (let k = -2; k < 2; k++) {
-  box(0.48, 2.5, 0.06, wood, k * 0.5 + 0.25, 1.25, END + 0.05);
-  for (const y of [0.55, 1.3, 2.05]) box(0.32, 0.55, 0.02, mat(0x74492a), k * 0.5 + 0.25, y, END + 0.09);
+// Folding doors to the garden, standing open
+for (const s of [-1, 1]) for (const k of [0, 1]) {
+  const x = s * (DW - 0.04 - k * 0.07), z = END + 0.3;
+  box(0.05, GD, 0.48, wood, x, GD / 2, z);
+  for (const y of [0.55, 1.3, 2.05]) box(0.07, 0.55, 0.32, mat(0x74492a), x, y, z);
 }
-box(2.2, 0.15, 0.14, stone, 0, 2.6, END + 0.07);
+box(2.2, 0.15, 0.3, stone, 0, GD + 0.07, END);
 
 // Writing table with scrolls, wax tablet and oil lamp
 const bronze = mat(0x9a7432), papyrus = mat(0xe3d2a4);
@@ -304,6 +308,117 @@ for (let n = 0; n < 4; n++) {
     add(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 10), papyrus, SX, y + 0.075, ZS - 0.68 + k * 0.135)
       .rotation.z = Math.PI / 2;
   }
+}
+
+// ---- The peristyle garden ----
+const GW = 5, GL = 10, GEND = END - GL, GZ = END - GL / 2, GH = 3.2;
+const gardenWall = paint(2048, 640, g => {       // painted garden: sky, leaves, fruit, birds
+  const sky = g.createLinearGradient(0, 0, 0, 500);
+  sky.addColorStop(0, '#4f86a8'); sky.addColorStop(1, '#b9cdb4');
+  g.fillStyle = sky; g.fillRect(0, 0, 2048, 640);
+  const leaf = ['#2e4a26', '#416332', '#5d7d3b', '#7d9648'];
+  for (let n = 0; n < 4200; n++) {
+    const x = rand() * 2048, y = 500 - Math.pow(rand(), 1.6) * (170 + 130 * Math.sin(x / 90) ** 2);
+    g.fillStyle = leaf[n % 4];
+    g.beginPath(); g.ellipse(x, y, 13, 5, rand() * 3.14, 0, 7); g.fill();
+  }
+  for (let n = 0; n < 240; n++) {
+    g.fillStyle = ['#d99a2b', '#b8402c', '#efe3c2'][n % 3];
+    g.beginPath(); g.arc(rand() * 2048, 260 + rand() * 230, 5, 0, 7); g.fill();
+  }
+  for (let n = 0; n < 14; n++) {
+    const x = 60 + n * 145 + rand() * 50, y = 90 + rand() * 110;
+    g.fillStyle = '#6b4a35';
+    g.beginPath(); g.ellipse(x, y, 17, 8, -0.3, 0, 7); g.arc(x + 17, y - 9, 6, 0, 7); g.fill();
+    g.beginPath(); g.moveTo(x - 14, y); g.lineTo(x - 38, y + 12); g.lineTo(x - 10, y + 7); g.fill();
+  }
+  rect(g, '#d8b25c', 0, 492, 2048, 14);
+  rect(g, '#8f2418', 0, 506, 2048, 134);
+});
+
+// Ground: grass with a cross of pale paths
+const ground = paint(1024, 1024, g => {
+  rect(g, '#64803a', 0, 0, 1024, 1024);
+  for (let n = 0; n < 26000; n++)
+    rect(g, ['#57702f', '#749244', '#88a04e'][n % 3], rand() * 1024, rand() * 1024, 3, 6);
+  rect(g, '#cdb995', 442, 0, 140, 1024); rect(g, '#cdb995', 0, 442, 1024, 140);
+  g.fillStyle = '#cdb995'; g.beginPath(); g.arc(512, 512, 190, 0, 7); g.fill();
+  for (let n = 0; n < 9000; n++) {
+    const along = rand() * 1024, across = 446 + rand() * 132;
+    rect(g, n % 2 ? '#b7a27d' : '#dccbaa', n % 3 ? across : along, n % 3 ? along : across, 4, 4);
+  }
+});
+add(new THREE.PlaneGeometry(GW * 2, GL), ground, 0, 0.001, GZ).rotation.x = -Math.PI / 2;
+
+// Outer walls, and the back of the house with its doorway
+piece(gardenWall, -GW, GW, 0, GH, 0, 1, 0, 1, GEND);
+for (const s of [-1, 1]) {
+  const w = piece(gardenWall, -GL / 2, GL / 2, 0, GH, 0, 1, 0, 1, 0, -s * Math.PI / 2);
+  w.position.set(s * GW, GH / 2, GZ);
+}
+const BH = 4.2, BZ = END - 0.02;
+piece(gardenWall, -GW, -DW, 0, BH, 0, 0.4, 0, 1, BZ, Math.PI);
+piece(gardenWall, DW, GW, 0, BH, 0.6, 1, 0, 1, BZ, Math.PI);
+piece(gardenWall, -DW, DW, GD, BH, 0.4, 0.6, GD / BH, 1, BZ, Math.PI);
+
+// Covered walkway: tiled roof on a ring of columns
+const tile = mat(0x9c4a2c), IN = 1.5;
+for (const z of [END - IN / 2, GEND + IN / 2]) box(GW * 2, 0.16, IN, tile, 0, GH, z);
+for (const s of [-1, 1]) box(IN, 0.16, GL - IN * 2, tile, s * (GW - IN / 2), GH, GZ);
+const posts = [];
+for (const x of [-3.5, -1.3, 1.3, 3.5]) for (const z of [END - IN, GEND + IN]) posts.push([x, z]);
+for (const x of [-3.5, 3.5]) for (const z of [GZ - 1.75, GZ, GZ + 1.75]) posts.push([x, z]);
+for (const [x, z] of posts) {
+  add(new THREE.CylinderGeometry(0.15, 0.18, GH, 16), stone, x, GH / 2, z);
+  add(new THREE.CylinderGeometry(0.172, 0.186, 1.0, 16), red, x, 0.55, z);
+  box(0.46, 0.12, 0.46, stone, x, 0.06, z);
+  box(0.46, 0.12, 0.46, stone, x, GH - 0.14, z);
+}
+
+// Bushes and flowers, drawn as thousands of small leaves in one go
+function scatter(geo, color, count, place) {
+  const mesh = new THREE.InstancedMesh(geo, mat(color), count);
+  const o = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    place(o, i);
+    o.rotation.set(rand() * 3, rand() * 3, rand() * 3);
+    o.updateMatrix();
+    mesh.setMatrixAt(i, o.matrix);
+  }
+  mesh.castShadow = mesh.receiveShadow = true;
+  scene.add(mesh);
+}
+const bushes = [[-2.2, GZ + 2.1], [2.2, GZ + 2.1], [-2.2, GZ - 2.1], [2.2, GZ - 2.1]];
+const around = (o, i, r, y, h) => {
+  const [x, z] = bushes[i % 4], a = rand() * 6.28, d = Math.sqrt(rand()) * r;
+  o.position.set(x + Math.cos(a) * d, y + rand() * h * (1 - d / r / 1.6), z + Math.sin(a) * d);
+};
+for (const [color, n] of [[0x35592a, 1400], [0x527a34, 1000]])
+  scatter(new THREE.TetrahedronGeometry(0.1), color, n, (o, i) => around(o, i, 0.55, 0.05, 0.8));
+for (const color of [0xc8352b, 0xf2e3c0, 0xe0a02c])
+  scatter(new THREE.IcosahedronGeometry(0.035), color, 90, (o, i) => around(o, i, 0.8, 0.08, 0.45));
+
+// Fountain
+add(new THREE.CylinderGeometry(0.95, 1.0, 0.4, 32, 1, true), stone, 0, 0.2, GZ);
+add(new THREE.TorusGeometry(0.95, 0.07, 10, 40), stone, 0, 0.4, GZ).rotation.x = Math.PI / 2;
+add(new THREE.CircleGeometry(0.93, 32), water, 0, 0.3, GZ).rotation.x = -Math.PI / 2;
+add(new THREE.CylinderGeometry(0.1, 0.18, 0.95, 16), stone, 0, 0.5, GZ);
+add(new THREE.CylinderGeometry(0.38, 0.12, 0.18, 24), stone, 0, 1.05, GZ);
+add(new THREE.CircleGeometry(0.34, 24), water, 0, 1.145, GZ).rotation.x = -Math.PI / 2;
+
+// Water drops that arc from the top bowl into the basin
+const DROPS = 160, dropPos = new Float32Array(DROPS * 3);
+const dropGeo = new THREE.BufferGeometry();
+dropGeo.setAttribute('position', new THREE.BufferAttribute(dropPos, 3));
+const drops = new THREE.Points(dropGeo, new THREE.PointsMaterial({ color: 0xe6f6ff, size: 0.025 }));
+drops.frustumCulled = false;
+scene.add(drops);
+function splash(time) {
+  for (let i = 0; i < DROPS; i++) {
+    const t = (time * 1.3 + i * 0.618) % 1, a = (i % 8) * Math.PI / 4, r = 0.05 + t * 0.62;
+    dropPos.set([Math.cos(a) * r, 1.15 + 1.3 * t - 2.15 * t * t, GZ + Math.sin(a) * r], i * 3);
+  }
+  dropGeo.attributes.position.needsUpdate = true;
 }
 
 // ---- Sky: a painted dome around the house, seen through the roof opening ----
@@ -340,8 +455,9 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), skyMat);
 sky.renderOrder = 1;                             // draw last, only where the roof is open
 scene.add(sky);
 
-// ---- Walking: right stick walks, left stick snap-turns (WASD and Q/E on a computer) ----
-const SPEED = 1.5;                               // metres per second
+// ---- Walking: right stick hops, left stick snap-turns (WASD and Q/E on a computer) ----
+const HOP = 0.6;                                 // metres per hop
+const HOP_EVERY = 0.35;                          // seconds between hops while the stick is held
 const TURN = Math.PI / 6;                        // 30 degrees
 const keys = {};
 addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
@@ -352,7 +468,12 @@ function blocked(x, z) {
   const atrium = Math.abs(x) <= HALF - M && z >= FAR + M && z <= CZ + HALF - M;
   const door = Math.abs(x) <= DW - 0.25 && Math.abs(z - FAR) <= 0.6;
   const study = Math.abs(x) <= SW - M && z >= END + M && z <= FAR - M;
-  if (!(atrium || door || study)) return true;
+  const door2 = Math.abs(x) <= DW - 0.35 && Math.abs(z - END) <= 0.6;
+  const garden = Math.abs(x) <= GW - M && z >= GEND + M && z <= END - M;
+  if (!(atrium || door || study || door2 || garden)) return true;
+  if (Math.hypot(x, z - GZ) < 1.0 + M) return true;                              // fountain
+  if (bushes.some(([bx, bz]) => Math.hypot(x - bx, z - bz) < 0.55 + M)) return true;
+  if (posts.some(([px, pz]) => Math.hypot(x - px, z - pz) < 0.2 + M)) return true;
   const near = (cx, cz, hw, hd) => Math.abs(x - cx) < hw + M && Math.abs(z - cz) < hd + M;
   if (near(0, PZ, 1.3, 1.3)) return true;        // pool
   if (near(DX, DZ, 0.5, 0.75) || near(DX + 0.85, DZ, 0.25, 0.25)) return true;   // table, stool
@@ -362,7 +483,7 @@ function blocked(x, z) {
 }
 
 const head = new THREE.Vector3(), ahead = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-let turnReady = true;
+let turnReady = true, hopWait = 0;
 
 function locomote(dt) {
   let mx = (keys.d ? 1 : 0) - (keys.a ? 1 : 0);
@@ -384,15 +505,20 @@ function locomote(dt) {
     rig.rotation.y += angle;
   }
 
-  if (!mx && !my) return;
+  if (Math.hypot(mx, my) < 0.5) { hopWait = 0; return; }
+  hopWait -= dt;
+  if (hopWait > 0) return;
+  hopWait = HOP_EVERY;
   camera.getWorldDirection(ahead);
   ahead.y = 0; ahead.normalize();
-  const k = SPEED * dt / Math.max(1, Math.hypot(mx, my));
+  const k = HOP / 6 / Math.hypot(mx, my);
   const dx = (ahead.x * my - ahead.z * mx) * k;
   const dz = (ahead.z * my + ahead.x * mx) * k;
   const stuck = blocked(head.x, head.z);         // never trap someone who stepped in for real
-  if (stuck || !blocked(head.x + dx, head.z)) { rig.position.x += dx; head.x += dx; }
-  if (stuck || !blocked(head.x, head.z + dz)) rig.position.z += dz;
+  for (let i = 0; i < 6; i++) {                  // check along the way so a hop can't skip a wall
+    if (stuck || !blocked(head.x + dx, head.z)) { rig.position.x += dx; head.x += dx; }
+    if (stuck || !blocked(head.x, head.z + dz)) { rig.position.z += dz; head.z += dz; }
+  }
 }
 
 addEventListener('resize', () => {
@@ -403,6 +529,7 @@ addEventListener('resize', () => {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   locomote(Math.min(clock.getDelta(), 0.05));
+  splash(clock.elapsedTime);
   renderer.render(scene, camera);
 });
 </script>
