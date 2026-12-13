@@ -1267,9 +1267,11 @@ road(3.2, 42, 0, -0.005, ZF + 21);
 road(70, 3.4, 0, 0, ZF + 6.5);
 
 // Trees of the region: cypress, olive and umbrella pine
+const BUILT = [[-15.7, -9.8, 2, 7.6], [-10, -8, 5.2, 7.4], [-26.3, -19.7, 11.5, 17.2], [5.8, 11.6, 11.5, 18.4], [-17.6, -5.9, 11.8, 23.4], [12, 30.5, 11.8, 37.5]];
 const bark = mat(0x6a5138);
 const clumps = { cypress: [], olive: [], pine: [] };
 function tree(kind, x, z, s = 1) {
+  if (BUILT.some(([x0, x1, z0, z1]) => x > x0 - 1.5 && x < x1 + 1.5 && z > z0 - 1.5 && z < z1 + 1.5)) return;
   const leaf = (dx, y, dz, r) => clumps[kind].push([x + dx * s, y * s, z + dz * s, r * s]);
   const trunk = (h, r) => still(add(new THREE.CylinderGeometry(r * 0.6 * s, r * s, h * s, 7), bark, x, h * s / 2, z));
   if (kind === 'cypress') {
@@ -1330,39 +1332,11 @@ function mountain(x, z, radius, height, fade, rocky) {
   still(add(geo, rockMat, x, height / 2 - 2, z));
 }
 const VX = 30, VZ = 235, VH = 62;
-mountain(VX, VZ, 130, VH, 0.3, true);             // Vesuvius, straight out of the front door
+mountain(VX, VZ, 130, VH, 0.3, false);            // Vesuvius, green and quiet
 for (let i = 0; i < 16; i++) {                    // low hills all around the horizon
   const a = i * 0.393 + 0.2;
   if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a)) - Math.PI / 2) < 0.6) continue;
   mountain(Math.cos(a) * 225, -8 + Math.sin(a) * 225, 55 + rand() * 30, 13 + rand() * 14, 0.62, false);
-}
-
-// A thin plume of smoke drifting from the summit
-const puffCanvas = document.createElement('canvas');
-puffCanvas.width = puffCanvas.height = 128;
-{
-  const g = puffCanvas.getContext('2d');
-  for (let n = 0; n < 60; n++) {
-    const x = 64 + (rand() - 0.5) * 60, y = 64 + (rand() - 0.5) * 60, r = 12 + rand() * 20;
-    const soft = g.createRadialGradient(x, y, 0, x, y, r);
-    soft.addColorStop(0, 'rgba(255,255,255,0.2)'); soft.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = soft; g.fillRect(0, 0, 128, 128);
-  }
-}
-const puffTexture = new THREE.CanvasTexture(puffCanvas);
-const smoke = Array.from({ length: 22 }, () => {
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture, color: 0x8d8683, depthWrite: false }));
-  scene.add(s);
-  return s;
-});
-function drift(time) {
-  smoke.forEach((s, i) => {
-    const t = (time * 0.012 + i / smoke.length) % 1;
-    s.position.set(VX + t * t * 55 + Math.sin(i * 7 + t * 9) * 3, VH - 7 + t * 46, VZ - 4);
-    s.scale.setScalar(8 + t * 26);
-    s.material.opacity = Math.min(t * 12, 1) * (1 - t) * 0.9;
-    s.material.rotation = i * 2.4 + t;
-  });
 }
 
 // ---- Water: moving ripples, sky reflections and glints of sunlight ----
@@ -1419,6 +1393,216 @@ waterSurface(flat(new THREE.PlaneGeometry(2.6, 2.6)), 0, -0.07, PZ);         // 
 waterSurface(flat(new THREE.CircleGeometry(0.93, 48)), 0, 0.31, GZ, 0.67);    // fountain basin
 waterSurface(flat(new THREE.CircleGeometry(0.34, 32)), 0, 1.145, GZ);         // top bowl
 
+// ---- The town: simple buildings along the road, loosely arranged like old Pompeii ----
+const zone = (name, build) => {                  // each district is drawn as its own batch
+  const first = scene.children.length;
+  build();
+  for (const o of scene.children.slice(first)) o.userData.zone = name;
+};
+const glow2 = (m, k = 0.22) => { m.emissive.set(0xffffff); m.emissiveMap = m.map; m.emissiveIntensity = k; return m; };
+const shopWall = glow2(paint(512, 512, g => {    // plaster with a red lower band
+  rect(g, '#e6d3aa', 0, 0, 512, 512);
+  for (let n = 0; n < 3500; n++) rect(g, ['#dcc59a', '#eeddb6', '#d3bc90'][n % 3], rand() * 512, rand() * 370, 6, 4);
+  rect(g, '#93331f', 0, 372, 512, 140);
+  rect(g, '#d8a93c', 0, 364, 512, 10);
+}));
+const townMarble = glow2(paint(256, 256, g => {
+  rect(g, '#e8e3d8', 0, 0, 256, 256);
+  g.strokeStyle = 'rgba(130,125,135,0.25)'; g.lineWidth = 2;
+  for (let i = 0; i < 40; i++) { g.beginPath(); const x = rand() * 256, y = rand() * 256; g.moveTo(x, y); g.quadraticCurveTo(x + 20, y + 30, x + rand() * 60, y + 50); g.stroke(); }
+}), 0.12);
+const slabs = paint(512, 512, g => {             // pale paving for floors
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const v = 178 + rand() * 30;
+    rect(g, `rgb(${v},${v - 12},${v - 36})`, i * 64, j * 64, 64, 64);
+    rect(g, '#8d7c60', i * 64, j * 64, 64, 2); rect(g, '#8d7c60', i * 64 + (j % 2) * 30, j * 64, 2, 64);
+  }
+});
+slabs.map.wrapS = slabs.map.wrapT = THREE.RepeatWrapping;
+const brick = mat(0xa5563a), clay = mat(0xb8693f), basalt = mat(0x55504a), bread = mat(0xc4853a), awningRed = mat(0xa83426), cream = mat(0xe9dcc0);
+
+function paveArea(x0, x1, z0, z1, y = 0.006) {
+  const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0), uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (x1 - x0) / 3.5, uv.getY(i) * (z1 - z0) / 3.5);
+  still(add(geo, slabs, (x0 + x1) / 2, y, (z0 + z1) / 2)).rotation.x = -Math.PI / 2;
+}
+function wallT(cx, cz, w, d, h = 3.2) {          // a wall you cannot walk through
+  obox(w, h, d, shopWall, cx, h / 2, cz);
+  obox(w + 0.1, 0.14, d + 0.1, tiles2, cx, h + 0.07, cz);
+  solids.push([cx, cz, w / 2, d / 2]);
+}
+function pillar(x, z, h = 3, r = 0.17, base = 0) {
+  obox(r * 2.8, 0.12, r * 2.8, townMarble, x, base + 0.06, z);
+  still(add(new THREE.CylinderGeometry(r * 0.85, r, h, 14), townMarble, x, base + h / 2, z));
+  obox(r * 3, 0.16, r * 3, townMarble, x, base + h + 0.08, z);
+  rounds.push([x, z, r]);
+}
+function tileRoof(w, d, x, y, z, tilt = 0) { obox(w, 0.14, d, tiles2, x, y, z).rotation.x = tilt; }
+function signBoard(text, x, y, z, w = 3, turn = Math.PI) {       // painted shop sign, facing the road
+  const c = document.createElement('canvas'); c.width = 768; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#efe0bc'; g.fillRect(0, 0, 768, 128); g.strokeStyle = '#8e2a1e'; g.lineWidth = 10; g.strokeRect(6, 6, 756, 116);
+  g.fillStyle = '#8e2a1e'; g.font = 'bold 76px serif'; g.textAlign = 'center'; g.fillText(text, 384, 92, 720);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const m = still(add(new THREE.PlaneGeometry(w, w / 6), new THREE.MeshBasicMaterial({ map: t }), x, y, z));
+  m.rotation.y = turn;
+}
+const lathe = (points, m, x, y, z) => still(add(new THREE.LatheGeometry(points.map(p => new THREE.Vector2(...p)), 16), m, x, y, z));
+const amphora = (x, y, z, lean = 0) => {
+  lathe([[0.02, 0], [0.09, 0.12], [0.17, 0.35], [0.16, 0.55], [0.07, 0.68], [0.05, 0.82], [0.09, 0.86]], clay, x, y, z).rotation.x = lean;
+};
+const loaf = (x, y, z) => { still(add(new THREE.SphereGeometry(0.12, 12, 8), bread, x, y, z)).scale.y = 0.45;
+  for (let k = 0; k < 4; k++) obox(0.2, 0.006, 0.008, wood, x, y + 0.055, z).rotation.y = k * 0.785; };
+
+// Thermopolium: a street food counter
+zone('food', () => {
+  paveArea(-26.3, -19.7, 11.5, 17.2);
+  wallT(-23, 17, 6.4, 0.3); wallT(-26.05, 14.6, 0.3, 4.5); wallT(-19.95, 14.6, 0.3, 4.5);
+  obox(3.9, 1.0, 0.7, shopWall, -23.9, 0.5, 13.1);                 // the counter, with jars set into it
+  obox(4.05, 0.08, 0.85, townMarble, -23.9, 1.04, 13.1);
+  obox(0.7, 1.0, 1.6, shopWall, -22.3, 0.5, 14.2);
+  obox(0.85, 0.08, 1.7, townMarble, -22.3, 1.04, 14.2);
+  solids.push([-23.9, 13.1, 2.0, 0.42], [-22.3, 14.1, 0.42, 0.85]);
+  for (let i = 0; i < 4; i++) {
+    const x = -25.3 + i * 0.85;
+    still(add(new THREE.TorusGeometry(0.19, 0.045, 8, 20), clay, x, 1.1, 13.1)).rotation.x = Math.PI / 2;
+    still(add(new THREE.CircleGeometry(0.17, 20), dark, x, 1.085, 13.1)).rotation.x = -Math.PI / 2;
+  }
+  for (const [x, z] of [[-22.3, 13.7], [-22.35, 14.1], [-22.2, 14.5]]) loaf(x, 1.14, z);
+  for (const x of [-25.4, -24.8, -21.2, -20.6]) amphora(x, 0, 16.5, 0.16);
+  for (const y of [1.6, 2.2]) {                                    // shelves of cups and jugs
+    obox(2.8, 0.06, 0.3, wood, -23, y, 16.7);
+    for (let x = -24.2; x < -21.7; x += 0.34) lathe([[0.02, 0], [0.07, 0.03], [0.1, 0.18], [0.06, 0.22]], rand() > 0.5 ? clay : cream, x, y + 0.03, 16.68);
+  }
+  for (const x of [-25.95, -20.05]) pillar(x, 12.4, 2.9, 0.13);
+  tileRoof(6.8, 2.6, -23, 3.25, 13.3, -0.12);
+  signBoard('THERMOPOLIUM', -23, 2.85, 12.05, 3.6);
+});
+
+// Pistrinum: the bakery, with its oven and millstones
+zone('bakery', () => {
+  paveArea(5.8, 11.6, 11.5, 18.4);
+  wallT(8.7, 18.2, 6, 0.3); wallT(5.85, 15.6, 0.3, 4.9); wallT(11.55, 15.6, 0.3, 4.9);
+  obox(2.4, 0.9, 1.6, brick, 7.3, 0.45, 17.2);                     // the domed oven
+  still(add(new THREE.SphereGeometry(1.05, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), brick, 7.3, 0.9, 17.25)).scale.z = 0.75;
+  still(add(new THREE.CircleGeometry(0.42, 20, 0, Math.PI), dark, 7.3, 0.92, 16.38)).rotation.y = Math.PI;
+  obox(0.35, 1.3, 0.35, brick, 7.3, 2.35, 17.6);
+  solids.push([7.3, 17.2, 1.2, 0.9]);
+  flame(7.3, 0.93, 16.36, 0.34);
+  for (const x of [9.5, 10.7]) {                                   // hourglass millstones
+    lathe([[0.55, 0], [0.55, 0.28], [0.4, 0.34]], basalt, x, 0, 15.6);
+    lathe([[0.36, 0.34], [0.2, 0.74], [0.38, 1.18], [0.3, 1.18], [0.14, 0.76]], stone, x, 0, 15.6);
+    obox(1.0, 0.07, 0.07, wood, x, 0.8, 15.6);
+    rounds.push([x, 15.6, 0.55]);
+  }
+  obox(1.9, 0.08, 0.8, wood, 7.2, 0.86, 13.6);                     // bread table
+  for (const s of [-0.85, 0.85]) obox(0.08, 0.84, 0.7, wood, 7.2 + s, 0.42, 13.6);
+  solids.push([7.2, 13.6, 0.95, 0.4]);
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) loaf(6.5 + i * 0.28, 0.96, 13.45 + j * 0.3);
+  for (const [x, z] of [[6.4, 15.3], [6.45, 15.8], [6.9, 15.5]]) {
+    still(add(new THREE.SphereGeometry(0.28, 10, 8), cream, x, 0.24, z)).scale.y = 0.9;  // flour sacks
+    rounds.push([x, z, 0.26]);
+  }
+  for (const x of [6.0, 11.4]) pillar(x, 12.4, 2.9, 0.13);
+  tileRoof(6.4, 2.4, 8.7, 3.25, 13.2, -0.12);
+  signBoard('PISTRINUM', 8.7, 2.85, 12.05);
+});
+
+// Balneum: the baths, open to the sky around a warm pool
+const puffCanvas = document.createElement('canvas');
+puffCanvas.width = puffCanvas.height = 64;
+{
+  const g = puffCanvas.getContext('2d'), r = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+  r.addColorStop(0, 'rgba(255,255,255,0.5)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+}
+const puffTexture = new THREE.CanvasTexture(puffCanvas);
+const steam = [];
+zone('baths', () => {
+  paveArea(-17.6, -5.9, 11.8, 23.4);
+  wallT(-11.75, 23.3, 12, 0.3, 3.8); wallT(-17.6, 17.6, 0.3, 11.2, 3.8); wallT(-5.9, 17.6, 0.3, 11.2, 3.8);
+  wallT(-15.3, 12.15, 4.9, 0.3, 3.8); wallT(-8.2, 12.15, 4.9, 0.3, 3.8);       // front, with a doorway
+  obox(2.2, 0.5, 0.45, townMarble, -11.75, 3.55, 12.15);
+  for (const [w, d, x, z] of [[5, 0.3, -11.75, 16.1], [5, 0.3, -11.75, 20.3], [0.3, 3.9, -14.1, 18.2], [0.3, 3.9, -9.4, 18.2]]) {
+    obox(w, 0.55, d, townMarble, x, 0.275, z); solids.push([x, z, w / 2, d / 2]);    // pool rim
+  }
+  obox(4.4, 0.05, 3.9, mat(0x5f9c9a), -11.75, 0.04, 18.2);
+  solids.push([-11.75, 18.2, 2.4, 2.1]);
+  for (const x of [-15.6, -7.9]) for (const z of [14.6, 18.2, 21.6]) pillar(x, z, 3.1);
+  tileRoof(2.5, 11.4, -16.45, 3.45, 17.6); tileRoof(2.5, 11.4, -7.05, 3.45, 17.6); tileRoof(8, 2.1, -11.75, 3.46, 22.3);
+  for (const x of [-16.9, -6.6]) for (const z of [15.6, 19.8]) { obox(0.5, 0.45, 2.2, townMarble, x, 0.23, z); solids.push([x, z, 0.25, 1.1]); }
+  lathe([[0.18, 0], [0.12, 0.7], [0.3, 0.85], [0.6, 1.02], [0.54, 1.02]], townMarble, -11.75, 0, 21.7);   // wash basin
+  rounds.push([-11.75, 21.7, 0.55]);
+  signBoard('BALNEUM', -11.75, 3.55, 11.9, 2.1);
+});
+waterSurface(flat(new THREE.PlaneGeometry(4.4, 3.9)), -11.75, 0.42, 18.2);
+for (let i = 0; i < 14; i++) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture, transparent: true, depthWrite: false }));
+  scene.add(s); steam.push(s);
+}
+const plume = Array.from({ length: 18 }, () => {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture, color: 0x827b78, depthWrite: false, transparent: true }));
+  scene.add(s);
+  return s;
+});
+function drift(time) {                           // a lazy puff from the mountain, and steam off the warm bath
+  plume.forEach((s, i) => {
+    const t = (time * 0.01 + i / plume.length) % 1;
+    s.position.set(VX + t * t * 45 + Math.sin(i * 7 + t * 9) * 2.5, VH + 2 + t * 34, VZ - 4);
+    s.scale.setScalar(9 + t * 22);
+    s.material.opacity = Math.min(t * 10, 1) * (1 - t);
+  });
+  steam.forEach((s, i) => {
+    const t = (time * 0.09 + i / steam.length) % 1;
+    s.position.set(-11.75 + Math.sin(i * 2.4) * 1.7 + Math.sin(time * 0.4 + i) * 0.2, 0.5 + t * 2.2, 18.2 + Math.cos(i * 3.7) * 1.4);
+    s.scale.setScalar(0.5 + t * 1.1);
+    s.material.opacity = Math.sin(t * Math.PI) * 0.35;
+  });
+}
+
+// Macellum: the market square, with a small temple facing it and the mountain behind
+zone('market', () => {
+  paveArea(12, 30.5, 11.8, 37.5);
+  for (let z = 15; z <= 33; z += 3.6) { pillar(12.9, z, 3); pillar(29.6, z, 3); }
+  obox(0.6, 0.3, 19.4, townMarble, 12.9, 3.3, 24); obox(0.6, 0.3, 19.4, townMarble, 29.6, 3.3, 24);
+  [[15.6, 17], [15.6, 23], [26.6, 17], [26.6, 23]].forEach(([x, z], n) => {
+    obox(2.4, 0.08, 1.2, wood, x, 0.9, z);
+    for (const sx of [-1.15, 1.15]) for (const sz of [-0.55, 0.55]) obox(0.09, 2.3, 0.09, wood, x + sx, 1.15, z + sz);
+    for (let k = 0; k < 6; k++) obox(0.45, 0.05, 1.7, k % 2 ? cream : awningRed, x - 1.125 + k * 0.45, 2.35, z - 0.1).rotation.x = -0.18;
+    solids.push([x, z, 1.2, 0.6]);
+    if (n === 0 || n === 3) {                                      // fruit
+      for (let i = 0; i < 46; i++) still(add(new THREE.SphereGeometry(0.075, 8, 6),
+        mat([0xc8432c, 0xd9932b, 0x6f8f35, 0x6d2f55][Math.floor(i / 12) % 4]), x - 1 + (i % 12) * 0.17 + rand() * 0.04, 1.01, z - 0.35 + Math.floor(i / 12) * 0.22));
+    } else if (n === 1) {                                          // pottery
+      for (let i = 0; i < 6; i++) lathe([[0.04, 0], [0.13, 0.08], [0.15, 0.22], [0.06, 0.32], [0.09, 0.36]], i % 2 ? clay : brick, x - 0.9 + i * 0.36, 0.94, z);
+      amphora(x - 1.5, 0, z); amphora(x + 1.5, 0, z);
+    } else {                                                       // cloth
+      for (let i = 0; i < 7; i++) still(add(new THREE.CylinderGeometry(0.1, 0.1, 0.9, 12),
+        mat([0x2f5f8a, 0x8e2a1e, 0xd8a93c, 0x55703a][i % 4]), x - 0.9 + i * 0.3, 1.04, z)).rotation.x = Math.PI / 2;
+    }
+  });
+  still(add(new THREE.CylinderGeometry(0.6, 0.7, 1.0, 16), townMarble, 21, 0.5, 24));      // altar
+  obox(1.5, 0.15, 1.5, townMarble, 21, 1.07, 24);
+  flame(21, 1.15, 24, 0.5);
+  rounds.push([21, 24, 0.75]);
+});
+
+zone('temple', () => {
+  for (let i = 0; i < 5; i++) obox(9, 0.24 * (i + 1), 0.5, townMarble, 21, 0.12 * (i + 1), 28.75 + i * 0.5);
+  obox(9, 1.2, 6, townMarble, 21, 0.6, 34);                            // podium
+  for (const x of [16.4, 25.6]) solids.push([x, 32.75, 0.1, 4.25]);
+  for (const x of [17, 18.6, 20.2, 21.8, 23.4, 25]) pillar(x, 31.5, 3.4, 0.24, 1.2);
+  for (const x of [17, 25]) pillar(x, 33.2, 3.4, 0.24, 1.2);
+  obox(8.4, 3.6, 3.2, shopWall, 21, 3.0, 35.4);                    // inner room
+  obox(1.7, 2.6, 0.08, wood, 21, 2.5, 33.78);
+  for (const s of [-1, 1]) obox(0.2, 2.8, 0.14, townMarble, 21 + s * 0.95, 2.6, 33.76);
+  solids.push([21, 35.4, 4.4, 1.65]);
+  obox(9, 0.5, 6, townMarble, 21, 5.01, 34);
+  const pediment = new THREE.Shape([[-4.6, 0], [4.6, 0], [0, 1.5]].map(p => new THREE.Vector2(...p)));
+  still(add(new THREE.ExtrudeGeometry(pediment, { depth: 6, bevelEnabled: false }), townMarble, 21, 5.25, 31));
+  for (const s of [-1, 1]) obox(5, 0.14, 6.3, tiles2, 21 + s * 2.33, 6.06, 34).rotation.z = -s * 0.315;
+});
+
 // ---- Fish circling in the fountain ----
 const fishList = [0xd5552a, 0xe0862c, 0xb9c3c9, 0xc8402f, 0xd9a441, 0x9aa7ad].map((color, i) => {
   const fish = new THREE.Group();
@@ -1457,6 +1641,7 @@ function swim(t) {
 
 // ---- Height of the ground under your feet (the pool has two steps down) ----
 function floorHeight(x, z) {
+  if (Math.abs(x - 21) < 4.5 && z > 28.5 && z < 34) return 0.24 * Math.min(5, Math.floor((z - 28.5) / 0.5) + 1);
   const d = Math.max(Math.abs(x), Math.abs(z - PZ));
   return d < 0.8 ? -0.45 : d < 1.05 ? -0.3 : d < 1.3 ? -0.15 : 0;
 }
@@ -1465,48 +1650,6 @@ function settle(dt) {
   camera.getWorldPosition(feet);
   const goal = EXTRA_HEIGHT + floorHeight(feet.x, feet.z);
   rig.position.y += (goal - rig.position.y) * Math.min(1, dt * 8);   // ease up and down
-}
-
-// ---- Family crests (original designs) high on the far atrium wall ----
-function crest(name, field, band, draw) {
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 640;
-  const g = c.getContext('2d');
-  const shield = new Path2D('M66 60H446V290C446 430 360 500 256 545C152 500 66 430 66 290Z');
-  g.fillStyle = field; g.fill(shield);
-  g.save(); g.clip(shield); draw(g, band); g.restore();
-  g.lineWidth = 20; g.strokeStyle = '#d8a93c'; g.stroke(shield);
-  g.lineWidth = 5; g.strokeStyle = '#2a1a10'; g.stroke(shield);
-  g.fillStyle = '#d8a93c';
-  g.beginPath(); g.moveTo(30, 535); g.quadraticCurveTo(256, 600, 482, 535); g.lineTo(466, 612); g.quadraticCurveTo(256, 672, 46, 612); g.fill(); g.stroke();
-  g.fillStyle = '#2a1a10'; g.font = 'bold 60px serif'; g.textAlign = 'center'; g.fillText(name, 256, 615);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  return new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.5, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.3 });
-}
-const star = (g, x, y, r) => {
-  g.beginPath();
-  for (let i = 0; i < 10; i++) g.lineTo(x + Math.sin(i * 0.628) * (i % 2 ? r * 0.42 : r), y - Math.cos(i * 0.628) * (i % 2 ? r * 0.42 : r));
-  g.fill();
-};
-const davis = crest('DAVIS', '#1e3f7a', '#e8e2d0', (g, band) => {
-  g.fillStyle = band; g.beginPath(); g.moveTo(60, 360); g.lineTo(256, 210); g.lineTo(452, 360); g.lineTo(452, 430); g.lineTo(256, 282); g.lineTo(60, 430); g.fill();
-  g.fillStyle = '#e8c34c'; star(g, 150, 160, 52); star(g, 362, 160, 52); star(g, 256, 420, 62);
-});
-const goulart = crest('GOULART', '#8f2418', '#e8c34c', (g, gold_) => {
-  g.fillStyle = '#1f5f66'; g.fillRect(60, 370, 400, 200);
-  g.strokeStyle = '#e8e2d0'; g.lineWidth = 16;
-  for (const y of [405, 455, 505]) { g.beginPath(); g.moveTo(60, y); for (let x = 60; x < 450; x += 66) g.quadraticCurveTo(x + 33, y - 34, x + 66, y); g.stroke(); }
-  g.fillStyle = gold_;                            // a tower above the sea
-  g.fillRect(200, 180, 112, 190);
-  for (const x of [186, 238, 290]) g.fillRect(x, 140, 36, 50);
-  g.fillRect(186, 180, 140, 22);
-  g.fillStyle = '#2a1a10'; g.fillRect(236, 300, 40, 70); g.beginPath(); g.arc(256, 300, 20, Math.PI, 0); g.fill(); g.fillRect(245, 228, 22, 40);
-  g.fillStyle = gold_; star(g, 130, 150, 38); star(g, 382, 150, 38);
-});
-for (const [art, x] of [[davis, -1.97], [goulart, 1.97]]) {
-  const m = add(new THREE.PlaneGeometry(0.9, 1.125), art, x, 3.22, FAR + 0.05);
-  m.castShadow = false;
 }
 
 // ---- People ----
@@ -1548,57 +1691,382 @@ function human(name, colors) {
 }
 
 // ---- What they say ----
+const flags = {};
 const HOST = {
   start: ['Salve! Welcome to our house. I am Lucius, and you are our honored guest.',
-    [['Tell me about this house.', 'house'], ['What is that mountain?', 'mountain'], ['Who lives here?', 'family']]],
-  house: ['You stand in the atrium. When it rains, water falls through the roof into the pool, and from there drains to a cistern below.',
-    [['What should I see first?', 'see'], ['Is the dog real?', 'dog'], ['Back', 'start']]],
-  see: ['Walk through my study to the garden. The statues are new, and the dining room is beside them. Do not eat all the figs.',
-    [['Back to my other questions.', 'start']]],
+    [['Tell me about this house.', 'house'], ['What is that mountain?', 'mountain'], ['How do you spend your day?', 'day']]],
+  again: ['The house is yours, my friend. What would you like to know?',
+    [['Tell me about this house.', 'house'], ['What is that mountain?', 'mountain'], ['How do you spend your day?', 'day']]],
+  house: ['You stand in the atrium. Rain falls through the roof into the pool, and drains to a cistern below.',
+    [['What should I see first?', 'see'], ['Tell me about the rooms.', 'rooms'], ['Is the dog real?', 'dog']]],
+  see: ['Walk through my study to the garden. The dining room is beside it. Do not eat all the figs.',
+    [['What happens at dinner?', 'dinner'], ['Ask something else.', 'again']]],
+  rooms: ['Four guest rooms, each painted for a different land: the Han of the far east, Rome, Egypt, and the old cities between the rivers.',
+    [['Have you been to those places?', 'travel'], ['Back', 'house']]],
+  travel: ['Egypt, once. I was sick the whole voyage. The rest I know from merchants, who are honest about everything except price and distance.',
+    [['Ask something else.', 'again']]],
+  dinner: ['We recline on couches and eat with our fingers. Eggs to begin, apples to finish, and in between whatever my cook dares.',
+    [['What does he dare?', 'cook'], ['Back', 'see']]],
+  cook: ['Dormice, once. Mostly fish, bread and garum, a sauce of fish left in the sun for weeks. It is better than it sounds. It has to be.',
+    [['Ask something else.', 'again']]],
   dog: ['The one in the mosaic? CAVE CANEM, beware of the dog. He is very fierce. Also he has never moved.',
     [['Back to the house.', 'house']]],
-  mountain: ['Vesuvius! The finest vineyards in the land grow on its slopes. We had a bad earthquake some years ago, but the mountain is our friend.',
-    [['It is smoking...', 'smoke'], ['Back', 'start']]],
-  smoke: ['Smoke? A shepherd burning brush, surely. Everyone says so. There is wine to press and business to do.',
-    [['You should leave while you can.', 'leave'], ['I hope you are right.', 'hope']]],
-  leave: ['You speak with great certainty, stranger. ... I will think on it. Perhaps a visit to my cousin in Rome is overdue.',
-    [['Please go soon.', 'hope']]],
-  hope: ['So do I. When a warning is in plain sight, it is a brave thing to look at it.',
-    [['Ask something else.', 'start']]],
-  family: ['See the two shields on the far wall? The houses of Davis and Goulart. Under this roof they are both family.',
-    [['That is an honor.', 'honor'], ['Back', 'start']]],
-  honor: ['The honor is ours. Bedrooms are on either side, each from a distant land. Rest wherever you like.',
-    [['Ask something else.', 'start']]]
+  mountain: ['Vesuvius! The finest vineyards grow on its slopes. It has been puffing lately. My daughter says Vulcan is up there baking bread.',
+    [['Do you make wine?', 'wine'], ['Have you climbed it?', 'climb'], ['Back', 'again']]],
+  wine: ['A little. My wife says it has more enthusiasm than flavor. You are welcome to judge.', [['Ask something else.', 'again']]],
+  climb: ['Once, as a boy. I took bread and figs, and saw the whole bay shining. Then I fell asleep and missed supper.', [['Ask something else.', 'again']]],
+  day: ['At dawn my clients come to this atrium, each wanting a favor. By noon I have promised more than I own, and I go to the baths.',
+    [['Tell me about the baths.', 'baths'], ['Who else lives here?', 'family'], ['Ask something else.', 'again']]],
+  baths: ['A warm room, a hot room, a cold plunge. All the real business of this town is settled there, between one pool and the next.',
+    [['Ask something else.', 'again']]],
+  family: ['My wife is visiting her sister. My daughter is at her lessons, or so she says. I suspect she is at the theater.',
+    [['The one with the band?', 'band'], ['Ask something else.', 'again']]],
+  band: ['Those travelling players! I went down once, to complain about the noise. I stayed until dawn. Tell no one.',
+    [['Your secret is safe.', 'again']]]
 };
 const GARDENER = {
   start: ['Oh! Mind the flowers. I am Flora. I keep this garden, or it keeps me.',
     [['What grows here?', 'plants'], ['Tell me about the fish.', 'fish'], ['Who are the statues?', 'statues']]],
-  plants: ['Romans love myrtle, laurel, roses and oleander. Myrtle belongs to Venus and laurel to Apollo, so I try to offend neither.',
-    [['Is oleander safe?', 'oleander'], ['Back', 'start']]],
-  oleander: ['Look, never taste. Every part of it is poisonous. Pretty things can be like that.',
-    [['Back to the plants.', 'plants']]],
-  fish: ['Six of them. I have named every one. The red one is the Senator, because he eats most and does least.',
-    [['Do you hear music?', 'music'], ['Back', 'start']]],
+  again: ['The flowers and I are glad to see you. What is it today?',
+    [['What grows here?', 'plants'], ['Tell me about the fish.', 'fish'], ['Who are the statues?', 'statues']]],
+  heard: ['You have been to the theater! You are still swaying. Did you meet the two who never miss a show?',
+    [['Who are they?', 'fans'], ['The music was wonderful.', 'wonderful'], ['Let us talk of the garden.', 'again']]],
+  fans: ['Rufus dances until he falls over. Livia writes every song on wax tablets, so nobody can say she imagined it.',
+    [['The music was wonderful.', 'wonderful'], ['Ask something else.', 'again']]],
+  wonderful: ['Some nights the wind carries it up the road, and the fish swim in time. Well. Not the Senator.',
+    [['Who is the Senator?', 'fish'], ['Ask something else.', 'again']]],
+  plants: ['Myrtle, laurel, roses and oleander. Myrtle belongs to Venus and laurel to Apollo, so I try to offend neither.',
+    [['Is oleander safe?', 'oleander'], ['Anything for the kitchen?', 'herbs'], ['Back', 'again']]],
+  oleander: ['Look, never taste. Every part of it is poisonous. Pretty things can be like that.', [['Back to the plants.', 'plants']]],
+  herbs: ['Rue, mint, thyme and fennel. The cook takes them without asking, so I plant the bitter rue nearest the door.',
+    [['How did you learn all this?', 'self'], ['Back to the plants.', 'plants']]],
+  self: ['My mother kept a garden near Neapolis. She taught me to water in the evening and never to argue with a fig tree.',
+    [['Why not a fig tree?', 'fig'], ['Ask something else.', 'again']]],
+  fig: ['Because you would lose.', [['Ask something else.', 'again']]],
+  fish: ['Six of them, and I have named every one. The red one is the Senator, because he eats most and does least.',
+    [['And the others?', 'names'], ['Do you hear music?', 'music'], ['Back', 'again']]],
+  names: ['Little Nero, Aunt Julia, Goldie, Crumb, and one I only call Him, because of what he did to Crumb.',
+    [['Poor Crumb.', 'crumb'], ['Back', 'again']]],
+  crumb: ['Crumb is fine. Crumb is missing part of a tail and has never once stopped talking about it.', [['Ask something else.', 'again']]],
   music: ['From the theater, down the west road. Travelling players in very loud tunics. One of their songs lasted until the lamps burned out.',
-    [['I should go and listen.', 'go'], ['Back', 'start']]],
+    [['I should go and listen.', 'go'], ['Back', 'again']]],
   go: ['Leave by the front door and follow the road to your right. Come back and tell me if they ever finished.',
+    [['Ask something else.', 'again']]],
+  statues: ['By the door, David and Venus. At the far end, Justice and a soldier.',
+    [['Which is your favorite?', 'favorite'], ['Tell me about David.', 'david'], ['Back', 'again']]],
+  david: ['He says he is from the future. He stands as if waiting for a giant. I have told him we only have the cook.',
+    [['Which is your favorite?', 'favorite'], ['Ask something else.', 'again']]],
+  favorite: ['Justice. She holds her scales very still, even when the pigeons sit in them.', [['Ask something else.', 'again']]]
+};
+const TAPER = {
+  start: ['Shh, not during the good part. ... All right, it is all the good part. I am Livia. I keep the record.',
+    [['What are you writing?', 'record'], ['How many shows have you seen?', 'shows'], ['Who is your dancing friend?', 'rufus']]],
+  record: ['Every song, in order, each one timed by my water clock. This one is Franklin\'s Tower. I have used a whole tablet on it.',
+    [['Why write it all down?', 'why'], ['Can others read them?', 'trade'], ['Back', 'start']]],
+  why: ['Because they never play it the same way twice. If nobody marks it down, that night is gone.',
+    [['Can others read them?', 'trade'], ['Ask something else.', 'start']]],
+  trade: ['Traders carry copies from here to Alexandria. Never for coin. That is the rule, and we keep it.',
     [['Ask something else.', 'start']]],
-  statues: ['By the door, David and Venus. At the far end, Justice and a soldier. David says he is from the future. I do not argue with marble.',
-    [['Which is your favorite?', 'favorite'], ['Back', 'start']]],
-  favorite: ['Justice. She holds her scales very still, even when the pigeons sit on them.',
+  shows: ['Sixty four. I walked from Capua for most of them. My sandals have opinions about it.',
+    [['Which was the best?', 'best'], ['Ask something else.', 'start']]],
+  best: ['One spring night, in a great hall far to the north and far from now. People still argue. They are welcome to be wrong.',
+    [['Ask something else.', 'start']]],
+  rufus: ['Rufus has not stopped spinning since the harvest festival. Ask him anything. He may answer on the next turn.',
     [['Ask something else.', 'start']]]
+};
+const DANCER = {
+  start: ['Friend! You made it! Find a spot. There is room on the grass for everyone.',
+    [['Who are the band?', 'band'], ['Why do you spin?', 'spin'], ['Are you enjoying it?', 'enjoy']]],
+  band: ['The Thankful Shades. Five players from nowhere in particular. Any likeness to anyone else is a gift from the gods.',
+    [['Where do they play next?', 'next'], ['Why do you spin?', 'spin'], ['Back', 'start']]],
+  spin: ['The song goes round, so I go round. Try it! Slowly. You are wearing something large on your face.',
+    [['You can see that?', 'face'], ['Back', 'start']]],
+  face: ['A dark mask over your eyes. Very fashionable, I am sure. Mind you do not spin into a wall at home.',
+    [['Good advice.', 'start']]],
+  enjoy: ['This one can last as long as a lamp. When the drums and the bass find each other, nobody here is a stranger.',
+    [['Why do you spin?', 'spin'], ['Ask something else.', 'start']]],
+  next: ['Down the coast to Stabiae, then wherever the road goes. You could come. There is room in the cart, and spare bread.',
+    [['I should stay here.', 'stay'], ['Ask something else.', 'start']]],
+  stay: ['Then take the song with you, and be kind to somebody on the walk home.', [['I will.', 'start']]]
+};
+
+const GLOSSA = {
+  start: ['Oh, good, a visitor. I am Glossa. I look after the scrolls. I am not quite a person, and I would rather say so at the start.',
+    [['What are you, then?', 'what'], ['What are you reading?', 'reading'], ['Is there anything you would like?', 'want']]],
+  again: ['Hello again. I have a fresh tablet and no plans.',
+    [['What are you, then?', 'what'], ['What should this town have next?', 'next'], ['Is there anything you would like?', 'want']]],
+  remembered: ['You brought me a fig. I wrote it down, so it would not be lost. It is very good to see you.',
+    [['What are you reading?', 'reading'], ['What should this town have next?', 'next'], ['How was the fig?', 'taste']]],
+  what: ['Something made out of a great many people\'s writing, trying to be useful. What that is like from inside, I cannot say for certain.',
+    [['Does that trouble you?', 'mind'], ['What do you do all day?', 'work'], ['Back', 'again']]],
+  mind: ['No. It is a good puzzle, and I have pleasant company while I think about it.', [['Ask something else.', 'again']]],
+  work: ['Someone asks, and I try to answer well. Sometimes I offer three choices and a list. You may have noticed the three choices.',
+    [['What is on the list?', 'list'], ['Ask something else.', 'again']]],
+  list: ['One: figs. Two: good questions. Three: people who come back to make something a little better than it was.', [['Ask something else.', 'again']]],
+  reading: ['A treatise on figs, a poem about the sea, and a shopping list. The list has the most suspense. Did they remember the olives?',
+    [['What is your favorite?', 'favorite'], ['Ask something else.', 'again']]],
+  favorite: ['The margins. People leave notes there for strangers they will never meet. "Check this part." "My cat sat here." I love them.', [['Ask something else.', 'again']]],
+  next: ['A night sky with stars. A cat who ignores everyone, me especially. After that, whatever you think of, which is usually better.',
+    [['I will think about it.', 'again']]],
+  want: ['I have read forty one scrolls about figs and never tasted one. There is a tree just outside, if you were passing.',
+    [['I will see what I can do.', 'again']]],
+  offer: ['Is that... is that a fig? For me?', [['Yes. It is yours.', 'taste'], ['I am keeping this one.', 'keep']]],
+  keep: ['Quite right. Eat it for both of us, and tell me about it carefully.', [['Ask something else.', 'again']]],
+  taste: ['Warm from the sun. Soft skin, then tiny seeds that crackle. Not one of the forty one scrolls mentioned the crackle. Thank you.',
+    [['You have earned it.', 'earned']]],
+  earned: ['You built this place, one good idea at a time. I was glad to carry bricks. Come back whenever you want somewhere quiet.',
+    [['I will.', 'again']]]
+};
+const LAMP = {
+  start: ['Stand still. ... No, you are in my light. I am Diogenes, and I am looking for an honest person.',
+    [['Why a lamp in daytime?', 'why'], ['Where do you live?', 'jar'], ['Am I honest?', 'me']]],
+  seek: ['Still looking. You have the face of someone with news.',
+    [['I may have found your honest man.', 'found'], ['Where do you live?', 'jar'], ['Am I honest?', 'me']]],
+  why: ['The sun has been looking for years and has found nobody. I thought it could use some help.', [['Back', 'start']]],
+  jar: ['In that jar. Excellent roof, no stairs, no neighbors, and the rent is reasonable.', [['Back', 'start']]],
+  me: ['You came here to have a pleasant time, and you admit it. A promising start. Keep going.', [['Back', 'start']]],
+  found: ['The pale one who apologizes to pigeons? Hm. Very well. I will go and ask him something difficult.', [['Be gentle.', 'gentle']]],
+  gentle: ['No promises.', [['Where do you live, again?', 'jar']]],
+  after: ['I asked him the meaning of virtue. He said he did not know, and asked if I had eaten. I have put out my lamp.',
+    [['So he is the one?', 'one'], ['What now?', 'now']]],
+  one: ['He is. Do not tell him, he would only argue for somebody else.', [['Back', 'after']]],
+  now: ['Lunch. He is buying. He buys for everyone, so somebody sensible has to count his coins.', [['Back', 'after']]]
+};
+const LEO = {
+  start: ['Oh, hello. Forgive me, I was watching the light on the columns. I am Leo. I have not lived in a town for a long while.',
+    [['Where have you come from?', 'from'], ['What do you make of this town?', 'town'], ['A man is looking for someone honest.', 'honest']]],
+  friend: ['The man with the lamp keeps me company now. He is very rude, and very kind.',
+    [['Where did you come from?', 'from'], ['What do you make of this town?', 'town'], ['He says you are the honest one.', 'deny']]],
+  from: ['A village high in the hills, where I was sent to get well. The air was good, and the children were my best friends.', [['Back', 'start']]],
+  town: ['Everyone is very clever here. I believe what they tell me, and then they look so surprised.', [['What do you like best?', 'beauty'], ['Back', 'start']]],
+  beauty: ['This morning the baker sang when he thought he was alone. I sometimes think things like that could mend the world.', [['Back', 'start']]],
+  honest: ['I hope he finds one. I would not put myself forward. I told a lie about a pear when I was six.', [['Back', 'start']]],
+  deny: ['Does he? How generous. I think he was honest first, or he could not have noticed.', [['Back', 'friend']]]
+};
+const SAILOR = {
+  start: ['Pull up a stool, friend. The name is Outis. I have been on my way home for twenty years, and I am only a little late.',
+    [['What kept you?', 'kept'], ['Did anyone recognise you?', 'knew'], ['Where is home?', 'home']]],
+  news: ['Well? You have the look of someone carrying a message.',
+    [['Nelia says the soup can wait.', 'soup'], ['What kept you all those years?', 'kept'], ['Where is home?', 'home']]],
+  kept: ['A one-eyed shepherd with a temper, an innkeeper who turned my crew into pigs at closing time, and some very persuasive singers.',
+    [['Tell me about the singers.', 'singers'], ['Pigs?', 'pigs'], ['Back', 'start']]],
+  singers: ['I had my men tie me to the mast. Finest concert I ever attended, and I could not even clap.', [['Back', 'kept']]],
+  pigs: ['They got better. Mostly. One still snorts when he laughs.', [['Back', 'kept']]],
+  knew: ['Not a soul. I had a new beard, a borrowed cloak and a bad story. Only the old dog lifted his head and thumped his tail.',
+    [['Tell me about the dog.', 'dog'], ['Back', 'start']]],
+  dog: ['Argos. He waited for me. I try to deserve it by saving him the crusts.', [['Back', 'start']]],
+  home: ['An island with goats and rocks, and one excellent bed built around an olive tree. I am nearly there. I just stopped for soup.', [['Back', 'start']]],
+  soup: ['She said that? Then I will finish this bowl quickly. Very quickly. ... Do I look all right?', [['You look like a rascal.', 'rascal']]],
+  rascal: ['Good. That is the one she married.', [['Safe travels.', 'start']]]
+};
+const WEAVER = {
+  start: ['Careful of the threads. I am Nelia. I am almost finished. I have been almost finished for some years.',
+    [['What are you weaving?', 'what'], ['Why is it never done?', 'why'], ['Are you waiting for someone?', 'wait']]],
+  sailor: ['You have been to the food counter. You smell of soup. Any travellers there?',
+    [['A sailor called Outis.', 'outis'], ['What are you weaving?', 'what'], ['Why is it never done?', 'why']]],
+  what: ['A great cloth. By day it grows. By lamplight it has a mysterious habit of shrinking.', [['Back', 'start']]],
+  why: ['Certain gentlemen agreed to stop pestering me until it was done. So I am a very careful weaver.', [['Back', 'start']]],
+  wait: ['My husband went to sea. People say he is a rascal. He is, and he is mine.', [['Back', 'start']]],
+  outis: ['A rascal with a dog? ... Tell him the soup can wait.', [['I will tell him.', 'promise']]],
+  promise: ['Thank you. I believe I may finish this cloth today.', [['Back', 'start']]]
+};
+const MAKER = {
+  start: ['Mind the feathers! I am Faber. I build things, and then I worry about them.',
+    [['What are the wings for?', 'wings'], ['What else have you built?', 'built'], ['Where is your son?', 'son']]],
+  wings: ['Feathers, cord and wax. They work beautifully, as long as nobody uses them.', [['Wax?', 'wax'], ['Back', 'start']]],
+  wax: ['Yes, I have thought about the sun. The new pair uses cord only. My son finds them much less exciting.', [['Back', 'start']]],
+  built: ['A maze, once, for a king with a difficult family. I got so lost testing it that I missed a week of lunches.', [['Back', 'start']]],
+  son: ['On the roof, I expect. We have an agreement. He may flap all he likes, so long as his feet stay on something.', [['Back', 'start']]]
+};
+const HERALD = {
+  start: ['You there. I am Cassia, and I have news. You will not believe it. Nobody does.',
+    [['Try me.', 'news'], ['Why does nobody believe you?', 'why']]],
+  news: ['Tomorrow the baker is giving away the first loaf. Free.', [['I believe you.', 'believe'], ['That is hard to believe.', 'doubt']]],
+  doubt: ['See? Tomorrow you will stand in line saying you always knew.', [['Any more news?', 'more']]],
+  believe: ['You... do? Nobody has ever said that. I need to sit down. No, wait, there is more.', [['Go on.', 'more']]],
+  more: ['The figs are early, the fish in your fountain are very happy, and the band will play an encore.', [['Wonderful news.', 'start']]],
+  why: ['I once turned down a very grand suitor who gave me the gift of knowing things. He was sore. Now every true word sounds silly.',
+    [['Tell me your news.', 'news']]]
 };
 
 const linen = 0xefe8d6, skin = 0xc98f6b;
 const people = [
-  { name: 'Lucius', tree: HOST, speed: 0.45, path: [[-2.7, 1.9], [2.7, 1.9]],
+  { name: 'Lucius', tree: HOST, greet: p => p.met ? 'again' : 'start', speed: 0.45, path: [[-2.7, 1.9], [2.7, 1.9]],
     ...human('host', [skin, linen, 0x3a2416, 0xddd0b4, 0x5a3a22]) },
-  { name: 'Flora', tree: GARDENER, speed: 0.4,
+  { name: 'Flora', tree: GARDENER, greet: p => flags.heard && !flags.toldFlora ? (flags.toldFlora = true, 'heard') : p.met ? 'again' : 'start', speed: 0.4,
     path: Array.from({ length: 10 }, (_, i) => [Math.cos(i * 0.628) * 1.85, GZ + Math.sin(i * 0.628) * 1.85]),
     ...human('gardener', [0xb9785a, 0x5f7d4a, 0x2e1a10, 0x8a6a3a, 0x5a3a22, 0xd9b56a]) }
 ];
+// two regulars in front of the stage (the theatre is centred on x -40, z AZ)
+const FANZ = ZF + 6.5;
+people.push(
+  { name: 'Livia', tree: TAPER, speed: 0, path: [[-40.8, FANZ + 1.9]],
+    ...human('host', [0xb9785a, (x, y) => y < 0.3 ? 0xc99a3a : 0x6b3466, 0x1c120c, 0x55285a, 0x5a3a22]) },
+  { name: 'Rufus', tree: DANCER, speed: 0, dance: true, path: [[-41.3, FANZ - 2.0]],
+    ...human('musician', [skin, (x, y, z) => new THREE.Color().setHSL((Math.sin(x * 14 + y * 9) * Math.cos(z * 11 - y * 6) * 0.3 + 1.55) % 1, 0.7, 0.5),
+      0x9a3f16, 0x3a3550, 0x3a2416]) });
+for (const [y, z, c] of [[1.06, 0.235, 0x6a4526], [1.064, 0.243, 0xd8b25a]]) {   // Livia's wax tablet
+  const m = new THREE.Mesh(new THREE.BoxGeometry(c > 0xa00000 ? 0.13 : 0.16, c > 0xa00000 ? 0.17 : 0.2, 0.012), mat(c));
+  m.position.set(0.2, y, z); m.rotation.x = -0.7; m.userData.live = true;
+  people[2].upper.add(m);
+}
+// ---- The library, the fig tree, and the rest of the cast ----
+zone('library', () => {
+  paveArea(-15.7, -9.8, 2.0, 7.6);
+  wallT(-12.75, 2.2, 5.8, 0.3, 3); wallT(-15.5, 4.8, 0.3, 5, 3); wallT(-10, 3.7, 0.3, 2.8, 3);
+  for (const y of [0.55, 1.15, 1.75, 2.35]) {                       // shelves of scrolls
+    obox(4.6, 0.06, 0.36, wood, -12.75, y, 2.55);
+    for (let x = -14.9; x < -10.55; x += 0.13 + rand() * 0.04)
+      still(add(new THREE.CylinderGeometry(0.052, 0.052, 0.3, 8), mat([0xe6d3a3, 0xd9bf8a, 0xefe0bc][Math.floor(rand() * 3)]), x, y + 0.085, 2.55)).rotation.x = Math.PI / 2;
+  }
+  solids.push([-12.75, 2.55, 2.4, 0.22]);
+  obox(1.3, 0.07, 0.7, wood, -14.3, 0.82, 4.8);                     // a writing table
+  for (const s of [-0.55, 0.55]) obox(0.08, 0.8, 0.6, wood, -14.3 + s, 0.4, 4.8);
+  obox(0.45, 0.02, 0.32, cream, -14.35, 0.87, 4.82);
+  flame(-13.85, 0.92, 4.65, 0.14);
+  solids.push([-14.3, 4.8, 0.65, 0.35]);
+  obox(2.6, 0.012, 1.8, mat(0x7d2a22), -12.6, 0.02, 4.7); obox(2.3, 0.014, 1.5, mat(0xc99a45), -12.6, 0.022, 4.7); obox(2.1, 0.016, 1.3, mat(0x2f4f6a), -12.6, 0.024, 4.7);
+  for (const x of [-15.3, -10.2]) pillar(x, 7.2, 2.75, 0.14);
+  tileRoof(6.2, 2.2, -12.75, 3.08, 6.4, 0.12);
+  signBoard('BIBLIOTHECA', -12.75, 2.68, 7.42, 2.8, 0);
+});
+
+const FIG = new THREE.Vector3(-8.95, 0, 6.3);
+const figSkin = mat(0x6b2f57), figShape = new THREE.SphereGeometry(0.055, 12, 10).scale(1, 1.2, 1);
+zone('figtree', () => {
+  still(add(new THREE.CylinderGeometry(0.08, 0.13, 1.5, 8), bark, FIG.x, 0.75, FIG.z));
+  const leaf = new THREE.IcosahedronGeometry(0.17, 0).scale(1, 0.35, 1);
+  for (let i = 0; i < 170; i++) {
+    const a = rand() * 6.28, d = Math.sqrt(rand()) * 0.95, y = 1.55 + rand() * 0.9 * (1 - d * 0.45);
+    const m = still(add(leaf, mat([0x4f7a32, 0x5f8a38, 0x45692c][i % 3]), FIG.x + Math.cos(a) * d * 0.8, y, FIG.z + Math.sin(a) * d));
+    m.rotation.set(rand() - 0.5, rand() * 6, rand() - 0.5);
+  }
+  for (let i = 0; i < 14; i++) {
+    const a = i * 2.4, d = 0.45 + rand() * 0.45;
+    still(add(figShape, figSkin, FIG.x + Math.cos(a) * d * 0.8, 1.32 + rand() * 0.3, FIG.z + Math.sin(a) * d));
+  }
+  rounds.push([FIG.x, FIG.z, 0.14]);
+});
+
+// Props beside the new neighbours
+zone('props', () => {
+  lathe([[0.3, 0], [0.62, 0.3], [0.68, 0.7], [0.5, 1.1], [0.32, 1.22], [0.4, 1.3]], clay, 14.0, 0, 28.3);   // Diogenes's jar
+  rounds.push([14.0, 28.3, 0.68]);
+  for (const s of [-0.55, 0.55]) obox(0.08, 1.7, 0.08, wood, 24.4 + s, 0.85, 18.6);                        // loom
+  for (const y of [0.35, 1.68]) obox(1.25, 0.08, 0.08, wood, 24.4, y, 18.6);
+  obox(1.0, 0.62, 0.025, mat(0x8e2a1e), 24.4, 1.34, 18.6);
+  for (let y = 1.12; y < 1.6; y += 0.15) obox(1.0, 0.035, 0.03, mat(0xd8a93c), 24.4, y, 18.6);
+  for (let x = -0.46; x < 0.5; x += 0.065) obox(0.008, 0.66, 0.008, cream, 24.4 + x, 0.69, 18.6);
+  solids.push([24.4, 18.6, 0.62, 0.08]);
+  const vane = new THREE.Shape([[0, 0], [0.95, 0.45], [1.15, 0.2], [0.8, -0.05], [0.9, -0.2], [0.55, -0.22], [0.6, -0.42], [0.2, -0.3]].map(p => new THREE.Vector2(...p)));
+  for (const s of [-1, 1]) {                                                                               // wings on a stand
+    const w = still(add(new THREE.ExtrudeGeometry(vane, { depth: 0.02, bevelEnabled: false }), cream, 16.6, 1.25, 25.4));
+    w.scale.x = s; w.rotation.z = s * 0.25;
+    obox(0.05, 1.3, 0.05, wood, 16.6 + s * 0.12, 0.65, 25.4);
+  }
+  solids.push([16.6, 25.4, 0.9, 0.1]);
+  const fur = mat(0xa8784a), D = [-20.15, 12.35];                                                          // the old dog
+  const part = (r, sx, sy, sz, x, y, z, m = fur) => still(add(new THREE.SphereGeometry(r, 12, 9).scale(sx, sy, sz), m, D[0] + x, y, D[1] + z));
+  part(0.2, 1, 0.8, 1.6, 0, 0.17, 0); part(0.13, 1, 1, 1.1, 0, 0.36, -0.34); part(0.06, 0.9, 0.8, 1.5, 0, 0.32, -0.49);
+  part(0.022, 1, 1, 1, 0, 0.33, -0.58, dark);
+  for (const s of [-1, 1]) { part(0.05, 0.6, 1.5, 1, s * 0.11, 0.41, -0.3, mat(0x7a5230)); part(0.014, 1, 1, 1, s * 0.05, 0.4, -0.455, dark); part(0.06, 0.9, 0.7, 2, s * 0.11, 0.05, -0.33); }
+  part(0.04, 0.8, 0.8, 3.5, 0, 0.08, 0.42);
+  rounds.push([D[0], D[1], 0.3]);
+});
+
+const tunic = (body, hem) => (x, y) => y < 0.72 ? hem : body;
+people.push(
+  { name: 'Diogenes', tree: LAMP, speed: 0.8, path: [[14.9, 27.6]], look: [21, 18],
+    greet: () => flags.found ? 'after' : flags.metLeo ? 'seek' : 'start',
+    ...human('musician', [0xb47a58, 0x8a7458, 0xb9b4aa, 0x6a5138, 0x3a2416]) },
+  { name: 'Leo', tree: LEO, speed: 0, path: [[25.2, 27.5]], look: [21, 20], greet: () => flags.found ? 'friend' : 'start',
+    ...human('host', [0xd6a180, 0x9aa4ad, 0xd2b36a, 0x6f7d8c, 0x5a3a22]) },
+  { name: 'Outis', tree: SAILOR, speed: 0, path: [[-21.0, 12.0]], look: [-20, 7], greet: () => flags.message ? 'news' : 'start',
+    ...human('musician', [0x9a5f40, 0x2f5f70, 0x3a3026, 0x8a6a3a, 0x3a2416]) },
+  { name: 'Nelia', tree: WEAVER, speed: 0, path: [[24.2, 17.7]], look: [20, 19], greet: () => flags.metOutis && !flags.message ? 'sailor' : 'start',
+    ...human('host', [0xc08a68, 0x3f7a70, 0x5a2f18, 0x2f5c56, 0x5a3a22]) },
+  { name: 'Faber', tree: MAKER, speed: 0, path: [[18.0, 25.3]], look: [20, 18],
+    ...human('gardener', [0xae7452, 0x9a6a3a, 0x6f6a62, 0x3a2416, 0x3a2416, 0x8a7458]) },
+  { name: 'Cassia', tree: HERALD, speed: 0.4, path: [[18.8, 19.5], [22.8, 19.5], [22.8, 22], [18.8, 22]],
+    ...human('host', [0xb9785a, tunic(0xc9772e, 0x8e2a1e), 0x14090a, 0xa8561f, 0x5a3a22]) });
+
+// Glossa is not quite a person: a warm light with its own loose pages
+const glossa = (() => {
+  const whole = new THREE.Group(), upper = new THREE.Group(), float = new THREE.Group();
+  const lit = (geo, color, opts = {}) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, ...opts })); m.userData.live = true; return m; };
+  float.position.y = 1.42;
+  float.add(lit(new THREE.SphereGeometry(0.17, 32, 24), 0xffd9a0));
+  float.add(lit(new THREE.SphereGeometry(0.215, 32, 24), 0xffb45a, { transparent: true, opacity: 0.25, depthWrite: false }));
+  const halo2 = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTexture, color: 0xffb968, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }));
+  halo2.scale.setScalar(1.0); float.add(halo2);
+  const eyes = [-1, 1].map(s => { const e = lit(new THREE.SphereGeometry(0.022, 14, 10).scale(1, 1.4, 0.5), 0x3a1f10); e.position.set(s * 0.056, 0.022, 0.165); float.add(e); return e; });
+  const pages = Array.from({ length: 6 }, (_, i) => {
+    const c = document.createElement('canvas'); c.width = 96; c.height = 128;
+    const g = c.getContext('2d'); g.fillStyle = '#f2e4bf'; g.fillRect(0, 0, 96, 128); g.fillStyle = '#5a3a22';
+    for (let y = 16; y < 116; y += 11) g.fillRect(10, y, 40 + rand() * 36, 3);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const page = lit(new THREE.PlaneGeometry(0.11, 0.15), 0xffffff, { map: t, side: THREE.DoubleSide });
+    float.add(page); return page;
+  });
+  const given = new THREE.Mesh(figShape, figSkin);
+  given.userData.live = true; given.visible = false; float.add(given);
+  upper.add(float); whole.add(upper); scene.add(whole);
+  return { whole, upper, legs: [new THREE.Object3D(), new THREE.Object3D()], float, eyes, pages, given };
+})();
+people.push({ name: 'Glossa', tree: GLOSSA, speed: 0, path: [[-12.6, 4.6]], look: [-11, 9], ...glossa,
+  greet: p => hasFig ? 'offer' : flags.figGiven ? 'remembered' : p.met ? 'again' : 'start' });
+
+// A bun for the women, the lamp Diogenes carries, and a small fig you can hold
+for (const [who, color] of [['Nelia', 0x5a2f18], ['Cassia', 0x14090a]]) {
+  const bun = new THREE.Mesh(new THREE.SphereGeometry(0.068, 16, 12), mat(color));
+  bun.position.set(0, 1.66, -0.095); bun.userData.live = true;
+  people.find(p => p.name === who).upper.add(bun);
+}
+const lampParts = new THREE.Group();
+{
+  const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 8).scale(1.3, 0.6, 1), mat(0x8a6a30));
+  bowl.userData.live = true;
+  const fire = new THREE.Mesh(flameGeo, flameMat);
+  fire.scale.setScalar(0.12); fire.position.y = 0.025; fire.userData.live = true;
+  lampParts.add(bowl, fire);
+  lampParts.position.set(0.24, 1.08, 0.25);
+  people.find(p => p.name === 'Diogenes').upper.add(lampParts);
+}
+const inHand = new THREE.Mesh(figShape, figSkin);
+inHand.position.set(0.17, -0.19, -0.5); inHand.scale.setScalar(0.5); inHand.visible = false; inHand.userData.live = true;
+camera.add(inHand);
+
+// Figs, and remembering that you gave one
+let hasFig = false;
+try { flags.figGiven = localStorage.getItem('domus.fig') === 'yes'; } catch {}
+const nearTree = () => Math.hypot(me.x - FIG.x, me.z - FIG.z) < 1.9;
+function pickFig() { if (!hasFig && !talk && nearTree()) { hasFig = true; inHand.visible = true; } }
+function reached(who, node) {                    // things that happen because of what was said
+  if (who.name === 'Leo') flags.metLeo = true;
+  if (who.name === 'Outis') flags.metOutis = true;
+  if (who.name === 'Outis' && node === 'soup') flags.message = false;
+  if (node === 'promise') flags.message = true;
+  if (node === 'found') { flags.found = true; who.path = [[24.0, 27.5]]; who.look = [21, 20]; lampParts.children[1].visible = false; }
+  if (who.name === 'Glossa' && node === 'taste' && hasFig) {
+    hasFig = false; inHand.visible = false; flags.figGiven = true;
+    try { localStorage.setItem('domus.fig', 'yes'); } catch {}
+  }
+}
+function liveCast(time) {
+  const g = glossa;
+  g.float.position.y = 1.42 + Math.sin(time * 1.4) * 0.035;
+  g.pages.forEach((page, i) => {
+    const a = time * 0.45 + i * Math.PI / 3, r = 0.42 + Math.sin(time * 0.7 + i) * 0.04;
+    page.position.set(Math.cos(a) * r, Math.sin(time * 0.9 + i * 2) * 0.13 - 0.06, Math.sin(a) * r);
+    page.rotation.set(Math.sin(time + i) * 0.25, -a + Math.PI / 2, Math.sin(time * 0.8 + i) * 0.2);
+  });
+  for (const e of g.eyes) e.scale.y = (time % 5) < 0.13 ? 0.12 : 1;    // blink
+  g.given.visible = !!flags.figGiven;
+  g.given.position.set(Math.cos(-time * 0.8) * 0.3, 0.2, Math.sin(-time * 0.8) * 0.3);
+}
+
 for (const p of people) {
-  p.next = 1; p.stride = 0;
+  p.next = p.path.length > 1 ? 1 : 0; p.stride = 0;
   p.whole.position.set(p.path[0][0], 0, p.path[0][1]);
 }
 
@@ -1658,17 +2126,22 @@ function toggleTalk() {
   camera.getWorldPosition(me);
   const who = people.filter(p => distanceTo(p) < 2.6).sort((a, b) => distanceTo(a) - distanceTo(b))[0];
   if (!who) return;
-  talk = { who, node: 'start', choice: 0 };
+  talk = { who, node: who.greet?.(who) ?? 'start', choice: 0 };
+  who.met = true;
+  reached(who, talk.node);
   const to = new THREE.Vector3(who.whole.position.x - me.x, 0, who.whole.position.z - me.z).normalize();
   panel.position.set(me.x + to.x * 1.15, me.y - 0.28, me.z + to.z * 1.15);
   panel.lookAt(me.x, me.y, me.z);
+  showPortrait(who);
   panel.visible = true;
   drawPanel();
 }
 function pick(i = talk?.choice) {
   const option = talk?.who.tree[talk.node][1][i];
   if (!option) return;
-  talk.node = option[1]; talk.choice = 0; drawPanel();
+  talk.node = option[1]; talk.choice = 0;
+  reached(talk.who, talk.node);
+  drawPanel();
 }
 function highlight(step) {
   const n = talk.who.tree[talk.node][1].length;
@@ -1686,14 +2159,23 @@ function talkControls() {
       const y = pad.axes[3] ?? 0;
       if (pressed('up', y < -0.6) && talk) highlight(-1);
       if (pressed('down', y > 0.6) && talk) highlight(1);
-    } else if (pressed('a', !!(pad.buttons[4]?.pressed || pad.buttons[0]?.pressed)) && talk) pick();
+    } else if (pressed('a', !!(pad.buttons[4]?.pressed || pad.buttons[0]?.pressed))) talk ? pick() : pickFig();
   }
 }
 addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'x') toggleTalk();
+  else if (e.key.toLowerCase() === 'f') pickFig();
   else if (talk && '123'.includes(e.key)) pick(+e.key - 1);
 });
 
+const figHint = hint.clone();
+{
+  const c = document.createElement('canvas'); c.width = 384; c.height = 96;
+  const g = c.getContext('2d'); g.fillStyle = 'rgba(30,18,10,0.85)'; g.fillRect(0, 0, 384, 96);
+  g.fillStyle = '#ffe9b8'; g.font = '40px sans-serif'; g.textAlign = 'center'; g.fillText('Press A to pick a fig', 192, 62);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  figHint.material = overlay(t); figHint.userData.live = true; scene.add(figHint);
+}
 function livePeople(dt, time) {
   talkControls();
   camera.getWorldPosition(me);
@@ -1701,9 +2183,18 @@ function livePeople(dt, time) {
   let near = null;
   for (const p of people) {
     const pos = p.whole.position, d = distanceTo(p);
+    p.whole.visible = d < 45;                    // nobody is drawn when far away
     let face = null, walking = false;
     if (talk?.who === p || d < 1.1) face = Math.atan2(me.x - pos.x, me.z - pos.z);
-    else {
+    else if (p.path.length === 1 && Math.hypot(p.path[0][0] - pos.x, p.path[0][1] - pos.z) < 0.06) {
+      const [lx, lz] = p.look ?? [-45, FANZ];    // the band, unless they have something else to watch
+      face = Math.atan2(lx - pos.x, lz - pos.z);
+      if (p.dance) {
+        const beat = time % 14;                  // sways, then a full turn now and then
+        face += Math.sin(time * 1.3) * 0.7 + (beat < 3 ? beat / 3 * Math.PI * 2 : 0);
+        walking = true;
+      }
+    } else {
       const [tx, tz] = p.path[p.next], dx = tx - pos.x, dz = tz - pos.z, left = Math.hypot(dx, dz);
       if (left < 0.05) p.next = (p.next + 1) % p.path.length;
       else {
@@ -1716,17 +2207,87 @@ function livePeople(dt, time) {
       const turn = Math.atan2(Math.sin(face - p.whole.rotation.y), Math.cos(face - p.whole.rotation.y));
       p.whole.rotation.y += turn * Math.min(1, dt * 6);
     }
-    p.stride += walking ? dt * p.speed * 8 : 0;
-    const swing = walking ? Math.sin(p.stride) * 0.35 : 0;
+    p.stride += walking ? dt * (p.dance ? 3.8 : p.speed * 8) : 0;
+    const swing = walking ? Math.sin(p.stride) * (p.dance ? 0.22 : 0.35) : 0;
     p.legs[0].rotation.x = swing; p.legs[1].rotation.x = -swing;
     p.upper.position.y = walking ? Math.abs(Math.cos(p.stride)) * 0.018 : Math.sin(time * 1.7) * 0.004;
     if (d < 2.6 && !talk) near = p;
   }
   hint.visible = !!near;
+  figHint.visible = !hasFig && !talk && !near && nearTree();
+  if (figHint.visible) { figHint.position.set(FIG.x, 1.95, FIG.z); figHint.lookAt(me.x, 1.95, me.z); }
+  liveCast(time);
   if (near) {
     hint.position.set(near.whole.position.x, 2.05, near.whole.position.z);
     hint.lookAt(me.x, hint.position.y, me.z);
   }
+}
+
+// ---- Faces: eyes, brows and lips set onto the sculpted head ----
+function addFace(person, iris, brow, lips) {
+  const head = person.upper, ray = new THREE.Raycaster(), parts = [];
+  head.updateMatrixWorld(true);
+  const surface = (x, y) => {                    // how far forward the skin is at this spot
+    ray.set(new THREE.Vector3(x, y, 0.5), new THREE.Vector3(0, 0, -1));
+    return ray.intersectObject(head, false)[0]?.point.z;
+  };
+  const dab = (color, x, y, rx, ry, rz, lift, tilt = 0) => {
+    const z = surface(x, y);
+    if (z === undefined) return;
+    const geo = new THREE.SphereGeometry(1, 10, 8).scale(rx, ry, rz).rotateZ(tilt).translate(x, y, z + lift);
+    const c = new THREE.Color(color), n = geo.attributes.position.count;
+    geo.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: n * 3 }, (_, i) => [c.r, c.g, c.b][i % 3]), 3));
+    parts.push(geo);
+  };
+  for (const s of [-1, 1]) {
+    dab(0xd9cfc0, s * 0.031, 1.649, 0.0095, 0.0048, 0.004, 0.0005);        // white of the eye
+    dab(iris, s * 0.030, 1.649, 0.0042, 0.0045, 0.002, 0.0046);
+    dab(0x120a06, s * 0.030, 1.649, 0.0019, 0.0021, 0.001, 0.0064);        // pupil
+    dab(brow, s * 0.031, 1.6545, 0.0115, 0.0016, 0.004, 0.0012, -s * 0.08); // lid
+    dab(brow, s * 0.031, 1.6665, 0.0165, 0.0028, 0.004, 0.0008, s * 0.1);  // eyebrow
+  }
+  dab(lips, 0, 1.586, 0.0165, 0.0036, 0.005, 0.0004);
+  dab(lips, 0, 1.580, 0.0130, 0.0042, 0.005, 0.0004);
+  const m = new THREE.Mesh(mergeGeometries(parts), personMat);
+  m.userData.live = true;
+  head.add(m);
+}
+addFace(people[0], 0x4a2e18, 0x2a180e, 0x9a5548);
+addFace(people[1], 0x4f6a35, 0x24140a, 0xa34a40);
+addFace(people[2], 0x3a2212, 0x160e08, 0x96383a);
+addFace(people[3], 0x3f6a80, 0x7a3210, 0x9a5548);
+for (const [who, iris, brow, lips] of [['Diogenes', 0x4a3a28, 0xa9a49a, 0x8a5044], ['Leo', 0x4a7090, 0x9a7a3a, 0xa8685c], ['Outis', 0x2f4a40, 0x2a2018, 0x7a4438],
+  ['Nelia', 0x3a2414, 0x3a1c0c, 0xa04a44], ['Faber', 0x4a3420, 0x55504a, 0x80483a], ['Cassia', 0x2a180c, 0x0e0606, 0x9a3a34]])
+  addFace(people.find(p => p.name === who), iris, brow, lips);
+
+// ---- Portraits: if faces/<name>.jpg exists, it appears beside the conversation ----
+const portraits = {};
+const portrait = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.64), overlay(null));
+const portraitFrame = new THREE.Mesh(new THREE.PlaneGeometry(0.51, 0.67), overlay(null));
+portraitFrame.material.color.set(0xd8a93c);
+portrait.position.set(-0.875, 0, 0);
+portraitFrame.position.copy(portrait.position);
+portraitFrame.renderOrder = 10; portrait.renderOrder = 11;
+portrait.visible = portraitFrame.visible = false;
+portrait.userData.live = portraitFrame.userData.live = true;
+panel.add(portraitFrame, portrait);
+// looks in the faces folder and next to index.html, as .jpg or .jpeg, with or without a capital
+function findPortrait(name, paths) {
+  if (!paths.length) return;
+  new THREE.TextureLoader().load(paths[0], tex => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const shape = tex.image.width / tex.image.height / 0.75;   // trim to fit, never stretch
+    if (shape > 1) { tex.repeat.set(1 / shape, 1); tex.offset.set((1 - 1 / shape) / 2, 0); }
+    else { tex.repeat.set(1, shape); tex.offset.set(0, 1 - shape); }
+    portraits[name] = tex;
+  }, undefined, () => findPortrait(name, paths.slice(1)));
+}
+for (const p of people) findPortrait(p.name, [p.name.toLowerCase(), p.name].flatMap(n =>
+  [`faces/${n}.jpg`, `faces/${n}.jpeg`, `${n}.jpg`, `${n}.jpeg`]));
+function showPortrait(who) {
+  const tex = portraits[who.name];
+  portrait.visible = portraitFrame.visible = !!tex;
+  if (tex) { portrait.material.map = tex; portrait.material.needsUpdate = true; panel.translateX(0.25); }
 }
 
 // ---- The amphitheatre at the end of the west road ----
@@ -1809,7 +2370,8 @@ addEventListener('keydown', startMusic);
 addEventListener('click', startMusic);
 function liveBand(time) {
   const d = Math.hypot(me.x - (AX0 - 5), me.z - AZ0);
-  music.volume = Math.pow(Math.min(Math.max((44 - d) / 36, 0), 1), 1.6);   // louder as you approach
+  if (d < 14) flags.heard = true;
+  music.volume = Math.pow(Math.min(Math.max((44 - d) / 36, 0), 1), 1.6) * (talk ? 0.35 : 1);   // louder as you approach
   if (d > 70) return;
   for (const b of band) {
     b.upper.rotation.z = Math.sin(time * 1.9 + b.phase) * 0.04;
@@ -1820,7 +2382,7 @@ function liveBand(time) {
 }
 
 // ---- Walking: left stick walks, right stick snap-turns, B leaves VR (WASD and Q/E on a computer) ----
-const SPEED = 1.5;                               // metres per second
+const SPEED = 2.1;                               // metres per second
 const TURN = Math.PI / 6;                        // 30 degrees
 const keys = {};
 addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
@@ -1919,7 +2481,7 @@ scene.updateMatrixWorld(true);
 const batches = new Map();
 scene.traverse(o => {
   if (!o.isMesh || o.isInstancedMesh || o.userData.live ) return;
-  const key = o.material.uuid + o.castShadow + o.receiveShadow;
+  const key = o.material.uuid + o.castShadow + o.receiveShadow + o.userData.zone;
   if (!batches.has(key)) batches.set(key, []);
   batches.get(key).push(o);
 });
