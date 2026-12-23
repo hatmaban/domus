@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restaurante no Rio</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #2a211a; font: 19px/1.45 system-ui, sans-serif; color: #26221c; }
+  canvas { display: block; touch-action: none; }
+  #door { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(30,20,12,.45); }
+  #door > div { background: #fbf4e4; border-radius: 16px; padding: 28px 32px; max-width: 520px; margin: 16px; }
+  h1 { margin: 0 0 8px; font-size: 32px; color: #17594a; } p { margin: 0 0 16px; }
+  button { font: inherit; font-weight: 600; padding: 14px 22px; border: 0; border-radius: 10px; background: #17594a; color: #fff; cursor: pointer; margin: 0 8px 8px 0; }
+  button.plain { background: #e6dcc6; color: #26221c; } button:disabled { opacity: .5; cursor: default; }
+  #state { color: #665f53; font-size: 17px; margin: 8px 0 0; min-height: 1.4em; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="door"><div>
+  <h1>Restaurante no Rio</h1>
+  <p>Order a meal in Brazilian Portuguese. You greet the waiter, find dishes on the menu, order aloud, pick things up and ask for the bill.</p>
+  <div id="ready"><button id="voice">Start with my voice</button><button id="silent" class="plain">Start without a microphone</button></div>
+  <div id="go" hidden><button id="vr" hidden>Enter VR</button><button id="flat" class="plain">Play on this screen</button></div>
+  <p id="state">Your voice stays on this device.</p>
+</div></div>
+<script type="module">
+import * as THREE from 'three';
+import { EYE, room, ahead, photo, tex, shade } from './room.js';
+import { thing, waiter } from './models.js';
+import { prepare, canListen, listen } from './listen.js';
+
+const $ = id => document.getElementById(id);
+const wait = s => new Promise(done => setTimeout(done, s * 1000));
+const shuffle = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// ---- Words. Sound files in audio/ are named after the keys ----
+const WORDS = { sopa: ['a sopa', 'soup'], peixe: ['o peixe', 'fish'], arroz: ['o arroz', 'rice'], feijao: ['o feijão', 'beans'], salada: ['a salada', 'salad'], suco: ['o suco', 'juice'],
+  garfo: ['o garfo', 'fork'], faca: ['a faca', 'knife'], colher: ['a colher', 'spoon'], copo: ['o copo', 'glass'], prato: ['o prato', 'plate'] };
+const MENU = ['sopa', 'peixe', 'arroz', 'feijao', 'salada', 'suco'], TABLE = ['garfo', 'faca', 'colher', 'copo', 'prato'];
+// What you can say: [Portuguese, English, sound, the word that gives it away]
+const SAY = { tarde: ['Boa tarde!', 'Good afternoon!', 'l-tarde', 'tarde'], cardapio: ['O cardápio, por favor.', 'The menu, please.', 'l-cardapio', 'cardápio'],
+  agua: ['Uma água, por favor.', 'A water, please.', 'l-agua', 'água'], suco: ['Um suco, por favor.', 'A juice, please.', 'l-suco', 'suco'], conta: ['A conta, por favor.', 'The bill, please.', 'l-conta', 'conta'] };
+for (const k of MENU.slice(0, 5)) SAY['quero-' + k] = [`Eu queria ${WORDS[k][0]}, por favor.`, `I'd like the ${WORDS[k][1]}, please.`, 'l-' + k, WORDS[k][0].slice(2)];
+
+// ---- The room ----
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local');      // your head starts at your seat
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, .05, 100);
+const light = new THREE.TextureLoader().load('light.jpg', t => { t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; scene.environment = t; });
+scene.environmentIntensity = .35;
+const sun = new THREE.DirectionalLight(0xfff0d8, 1.3); sun.position.set(-3, 5, 3);
+scene.add(room, sun, new THREE.HemisphereLight(0xffffff, 0xf4eee6, 2.2));
+
+// Everything near you is placed from your seat: x to the right, y up from your eyes, z behind you
+const seat = new THREE.Group(); seat.position.y = EYE; seat.rotation.y = Math.atan2(-ahead.x, -ahead.z);
+seat.add(camera); scene.add(seat);
+const table = new THREE.Group(); table.position.set(0, -.5, -.72); seat.add(table);
+const cloth = tex(1024, 590, (g, w, h) => { g.fillStyle = '#f3ecdc'; g.fillRect(0, 0, w, h); g.strokeStyle = '#1f6f8b'; g.lineWidth = 14; g.strokeRect(34, 34, w - 68, h - 68); g.lineWidth = 4; g.strokeRect(54, 54, w - 108, h - 108); });
+const top = new THREE.Mesh(new THREE.BoxGeometry(1.25, .03, .72), new THREE.MeshStandardMaterial({ map: cloth, roughness: .9 })); top.position.y = -.015; table.add(top);
+const drape = new THREE.Mesh(new THREE.BoxGeometry(1.25, .28, .72), new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 1 })); drape.position.y = -.171; table.add(drape);
+const { beto, now: mood, live: liveBeto } = waiter();
+beto.position.set(.2, -EYE + .12, -1.75); beto.rotation.y = -Math.atan2(.2, 1.75); seat.add(beto);
+
+const home = { prato: [0, 0, .12, 0], garfo: [-.18, 0, .12, 0], faca: [.175, 0, .12, 0], colher: [.225, 0, .12, 0], copo: [.27, 0, -.07, 0] };
+const things = {};
+for (const k of TABLE) { const t = things[k] = thing(k); t.position.set(...home[k].slice(0, 3)); table.add(t); }
+
+// ---- The menu board, with a small model of each dish ----
+const board = new THREE.Group(); board.position.set(-.02, .2, -.2); board.rotation.x = -.32; board.visible = false; table.add(board);
+board.add(new THREE.Mesh(new THREE.PlaneGeometry(.66, .43), new THREE.MeshStandardMaterial({ side: 2, roughness: .8, map: tex(1056, 688, (g, w, h) => {
+  g.fillStyle = '#fbf4e4'; g.fillRect(0, 0, w, h); g.strokeStyle = '#17594a'; g.lineWidth = 16; g.strokeRect(20, 20, w - 40, h - 40);
+  g.fillStyle = '#17594a'; g.textAlign = 'center'; g.font = '800 72px serif'; g.fillText('Cardápio', w / 2, 100); }) })));
+const dishes = {};
+MENU.forEach((k, i) => { const d = dishes[k] = thing(k, false); d.scale.setScalar(.78); d.position.set((i % 3 - 1) * .2, i < 3 ? .035 : -.135, .045); d.rotation.x = .75; if (k === 'suco') { d.rotation.x = .25; d.position.y -= .02; } board.add(d); });
+
+// ---- The panel with the conversation, and the buttons under it ----
+const side = new THREE.Group(); side.position.set(-.6, .1, -1.05); side.rotation.y = .52; seat.add(side);
+const wrap = (g, text, x, y, width, line) => { let row = ''; for (const word of text.split(' ')) { if (row && g.measureText(row + ' ' + word).width > width) { g.fillText(row, x, y); y += line; row = word; } else row = row ? row + ' ' + word : word; } g.fillText(row, x, y); return y + line; };
+const round = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+const face = (w, h, m) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const o = new THREE.Mesh(new THREE.PlaneGeometry(w * m, h * m), new THREE.MeshBasicMaterial({ map: t, transparent: true })); return { o, g: c.getContext('2d'), w, h, show() { t.needsUpdate = true; } }; };
+const panel = face(1024, 560, .00074); panel.o.position.y = .06; side.add(panel.o);
+const shown = { who: '', pt: '', en: '', task: '', note: '' };
+function panelSays(more) {
+  Object.assign(shown, more); const { g, w, h } = panel;
+  g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(251,244,228,.97)'; round(g, 0, 0, w, h, 36); g.textAlign = 'left';
+  g.fillStyle = '#17594a'; g.font = '700 34px system-ui, sans-serif'; g.fillText(shown.who, 48, 66);
+  g.fillStyle = '#26221c'; g.font = '700 58px system-ui, sans-serif'; let y = wrap(g, shown.pt, 48, 134, w - 96, 66);
+  g.fillStyle = '#665f53'; g.font = '38px system-ui, sans-serif'; if (shown.en) wrap(g, shown.en, 48, y - 6, w - 96, 46);
+  if (shown.task) { g.fillStyle = '#e6dcc6'; g.fillRect(48, 318, w - 96, 3); g.fillStyle = '#26221c'; g.font = '600 42px system-ui, sans-serif'; y = wrap(g, shown.task, 48, 378, w - 96, 50); }
+  if (shown.note) { g.fillStyle = '#a92f1c'; g.font = '36px system-ui, sans-serif'; wrap(g, shown.note, 48, 510, w - 96, 40); }
+  panel.show();
+}
+let buttons = [];
+function setButtons(list = []) {                     // [{ text, act, plain }]
+  buttons.forEach(b => { b.o.removeFromParent(); b.o.material.map.dispose(); b.o.material.dispose(); b.o.geometry.dispose(); });
+  buttons = list.map((item, i) => {
+    const b = face(1024, 124, .00074); b.item = item; b.o.position.set(0, -.2 - i * .103, .01); b.o.userData.button = b;
+    b.draw = over => { const { g, w, h } = b; g.clearRect(0, 0, w, h); g.fillStyle = item.plain ? (over ? '#fff' : '#e6dcc6') : over ? '#23806a' : '#17594a'; round(g, 0, 0, w, h, 30); g.fillStyle = item.plain ? '#26221c' : '#fff'; g.font = '600 46px system-ui, sans-serif'; g.textAlign = 'center'; g.fillText(item.text, w / 2, 78); b.show(); };
+    b.draw(false); side.add(b.o); return b;
+  });
+}
+const choose = list => new Promise(done => setButtons(list.map(b => ({ ...b, act: () => { setButtons(); done(b.value); } }))));
+
+// ---- Sound ----
+const audio = new AudioContext(), ear = audio.createAnalyser(); ear.fftSize = 512; ear.connect(audio.destination);
+const clips = new Map(), wave = new Float32Array(512); let speaking = null;
+const clip = name => { if (!clips.has(name)) clips.set(name, fetch(`audio/${name}.mp3`).then(r => { if (!r.ok) throw new Error(`${name} is missing`); return r.arrayBuffer(); }).then(b => audio.decodeAudioData(b))); return clips.get(name); };
+async function play(name, isWaiter = false) {
+  let buffer; try { buffer = await clip(name); } catch { clips.delete(name); return wait(1.2); }
+  const s = audio.createBufferSource(); s.buffer = buffer; s.connect(isWaiter ? ear : audio.destination); speaking = isWaiter ? s : null; s.start();
+  await Promise.race([new Promise(done => { s.onended = done; }), wait(buffer.duration + 1)]); if (speaking === s) speaking = null;
+}
+function chime(good) { const t = audio.currentTime; (good ? [660, 880] : [300]).forEach((f, i) => { const o = audio.createOscillator(), v = audio.createGain(); o.frequency.value = f; v.gain.setValueAtTime(.12, t + i * .1); v.gain.exponentialRampToValueAtTime(.001, t + i * .1 + .25); o.connect(v).connect(audio.destination); o.start(t + i * .1); o.stop(t + i * .1 + .3); }); }
+const betoSays = (name, pt, en = '', more = {}) => { panelSays({ who: 'Beto', pt, en, task: '', note: '', ...more }); return play(name, true); };
+
+// ---- Score: every word or phrase, and whether it was right the first time ----
+let score = [];
+
+// ---- Speaking. Any of the options is a good answer; the first is the one shown ----
+async function youSay(options, task = 'Your turn. Say it aloud:') {
+  const model = SAY[options[0]]; let misses = 0, note = '';
+  const accept = async (key, spoken) => { chime(true); mood.nod = .9; score.push([SAY[key][0], !misses]); panelSays({ who: 'You', pt: SAY[key][0], en: SAY[key][1], task: '', note: '' }); if (!spoken) await play(SAY[key][2]); else await wait(.8); return key; };
+  while (canListen() && misses < 2) {
+    panelSays({ who: 'You', pt: model[0], en: model[1], task, note });
+    const act = await choose([{ text: 'Speak', value: 'speak' }, { text: 'Hear it first', value: 'hear', plain: true }, { text: 'Pick from cards instead', value: 'cards', plain: true }]);
+    if (act === 'cards') break;
+    if (act === 'hear') { await play(model[2]); continue; }
+    let heard = '';
+    try { heard = await listen(Object.values(SAY).map(s => s[0]), state => panelSays({ task: state === 'listening' ? 'Listening... speak now.' : 'Checking...', note: '' })); }
+    catch (e) { console.warn(e); note = 'I could not check that one.'; misses++; continue; }
+    const words = heard.split(' '), hit = options.find(k => words.includes(SAY[k][3]));
+    if (hit) return accept(hit, true);
+    misses++; chime(false); note = heard && !/^(\[unk\] ?)+$/.test(heard) ? `I heard "${heard.replaceAll('[unk]', '...')}".` : 'I did not catch that.';
+    if (misses < 2) await betoSays('repetir', 'Desculpe, pode repetir?', 'Sorry, can you repeat that?');
+  }
+  // Cards: choose the phrase with the right meaning, then hear it spoken
+  const wrong = shuffle(Object.keys(SAY).filter(k => !options.includes(k) && !(k.startsWith('quero-') && options[0].startsWith('quero-')))).slice(0, 2);
+  const right = options[0].startsWith('quero-') ? shuffle(options).slice(0, 2) : [options[0]];
+  let cards = shuffle([...right, ...wrong].slice(0, 3)); note = '';
+  for (;;) {
+    panelSays({ who: 'You', pt: options.length > 2 ? 'Order something to eat.' : options.length > 1 ? 'Order something to drink.' : `"${model[1]}"`, en: '', task: 'Which phrase says this?', note });
+    const pick = await choose(cards.map(k => ({ text: SAY[k][0], value: k })));
+    if (options.includes(pick)) return accept(pick, false);
+    misses++; chime(false); note = `That means "${SAY[pick][1]}"`; cards = cards.filter(k => k !== pick);
+  }
+}
+
+// ---- Pointing and picking up ----
+let asking = null, held = null;                      // asking: { keys, done } while Beto waits for an answer
+function answer(set) { return new Promise(done => { asking = { set, done }; }); }
+async function find(set, keys, task) {
+  for (const k of keys) {
+    let first = true;
+    for (;;) {
+      const waitFor = answer(set); betoSays('onde-' + k, `Onde está ${WORDS[k][0]}?`, '', { task });
+      const got = await waitFor;
+      if (got === k) { chime(true); mood.nod = .7; score.push([WORDS[k][0], first]); await betoSays('e-' + k, `Isso é ${WORDS[k][0]}.`, `Yes! That is the ${WORDS[k][1]}.`); break; }
+      first = false; chime(false); await betoSays('e-' + got, `Isso é ${WORDS[got][0]}.`, `That is the ${WORDS[got][1]}. Try again.`);
+    }
+  }
+}
+const slides = [];
+const slide = (o, to, s = .9) => new Promise(done => slides.push({ o, from: o.position.clone(), to: new THREE.Vector3(...to), t: 0, s, done }));
+
+// ---- The visit ----
+async function visit() {
+  score = []; board.visible = false; for (const k of ['meal', 'drink', 'bill']) if (things[k]) { things[k].removeFromParent(); delete things[k]; }
+  things.copo.visible = things.prato.visible = true;
+  await wait(.8); mood.wave = 2.2; await betoSays('ola', 'Boa tarde! Tudo bem?', 'Good afternoon! How are you?');
+  await youSay(['tarde']);
+  await youSay(['cardapio'], 'Now ask for the menu:');
+  board.visible = true; mood.give = 1.6; board.position.z = -.7; slide(board, [-.02, .2, -.2]); await betoSays('cardapio', 'Aqui está o cardápio.', 'Here is the menu.');
+  await find(dishes, shuffle(MENU).slice(0, 4), 'Point at it on the menu.');
+  await betoSays('querer', 'O que você vai querer?', 'What would you like?');
+  const meal = (await youSay(MENU.slice(0, 5).map(k => 'quero-' + k), 'Order aloud. You can swap in any dish:')).slice(6);
+  await betoSays('beber', 'E para beber?', 'And to drink?');
+  const drink = await youSay(['agua', 'suco'], 'Order water, or "um suco" for juice:');
+  board.visible = false; mood.give = 2;
+  things.meal = thing(meal); things.drink = thing(drink); things.meal.position.set(-.2, .15, -.7); things.drink.position.set(-.1, .15, -.7); table.add(things.meal, things.drink);
+  slide(things.meal, [-.02, 0, -.12], 1.1); slide(things.drink, [.17, 0, -.16], 1.1);
+  await betoSays('apetite', 'Aqui está. Bom apetite!', 'Here you are. Enjoy your meal!');
+  await wait(.6);
+  await find(Object.fromEntries(TABLE.map(k => [k, things[k]])), shuffle(TABLE).slice(0, 4), 'Pick it up from the table.');
+  await betoSays('mais', 'Mais alguma coisa?', 'Anything else?');
+  await youSay(['conta'], 'Ask for the bill:');
+  mood.give = 1.6; const bill = things.bill = new THREE.Mesh(new THREE.PlaneGeometry(.11, .17).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ side: 2, roughness: .9, map: tex(330, 510, (g, w, h) => { g.fillStyle = '#fffdf6'; g.fillRect(0, 0, w, h); g.fillStyle = '#26221c'; g.textAlign = 'center'; g.font = '700 48px serif'; g.fillText('A conta', w / 2, 80); g.font = '34px serif'; g.fillText(meal === 'feijao' ? 'feijão' : meal, w / 2, 190); g.fillText(drink === 'agua' ? 'água' : 'suco', w / 2, 250); g.fillText('Obrigado!', w / 2, 420); }) }));
+  bill.position.set(-.3, .15, -.7); table.add(bill); slide(bill, [-.34, .004, .05]); mood.wave = 0;
+  await betoSays('conta', 'Aqui está a conta. Obrigado! Até logo!', 'Here is the bill. Thank you! See you soon!'); mood.wave = 2;
+  const again = score.filter(s => !s[1]).map(s => s[0].replace(/[.!]$/, '')), n = score.length - again.length;
+  panelSays({ who: 'Finished', pt: `${n} of ${score.length} right the first time`, en: '', task: again.length ? `Practise: ${again.slice(0, 5).join(' · ')}` : 'Perfeito! Nothing left to practise.', note: '' });
+  await choose([{ text: 'Eat here again', value: 1 }]);
+}
+
+// ---- Pointers: the controllers in the headset, the mouse on a screen ----
+const ray = new THREE.Raycaster();
+function targets() { const list = buttons.map(b => b.o); if (asking) for (const o of Object.values(asking.set)) if (o.visible) list.push(o.userData.hit); return list; }
+function aim() { const hit = ray.intersectObjects(targets(), false)[0]; return hit ? { hit, button: hit.object.userData.button, owner: hit.object.userData.owner } : null; }
+let over = new Set();
+function press(found, hand) {
+  if (!found) return;
+  if (found.button) return found.button.item.act();
+  const { set, done } = asking, o = found.owner; asking = null;
+  if (set !== dishes) grab(o, hand);
+  done(o.userData.key);
+}
+function grab(o, hand) { drop(held); held = { o, hand, until: hand ? Infinity : performance.now() + 1400 }; if (o.userData.shadow) o.userData.shadow.visible = false; (hand ?? camera).add(o); hand ? (o.position.set(0, 0, -.07), o.rotation.set(0, 0, 0)) : (o.position.set(0, -.06, -.45), o.rotation.set(.7, 0, 0)); }
+function drop(h) { if (!h || h !== held) return; const { o } = h; held = null; table.attach(o); o.rotation.set(0, 0, 0); const [x, y, z] = home[o.userData.key]; slide(o, [x, y, z], .35).then(() => { if (held?.o !== o && o.userData.shadow) o.userData.shadow.visible = true; }); }
+const hands = [0, 1].map(i => {
+  const c = renderer.xr.getController(i); seat.add(c); c.visible = false;
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.0015, .003, 1, 8).rotateX(-Math.PI / 2).translate(0, 0, -.5), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .7 }));
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(.007, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff })); const grip = new THREE.Mesh(new THREE.CapsuleGeometry(.016, .07, 6, 12).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2b2f38 })); grip.position.z = .04; c.add(beam, dot, grip);
+  const find = () => { ray.setFromXRController(c); return aim(); };
+  for (const e of ['selectstart', 'squeezestart']) c.addEventListener(e, () => press(find(), c));
+  for (const e of ['selectend', 'squeezeend']) c.addEventListener(e, () => { if (held?.hand === c) drop(held); });
+  c.addEventListener('connected', e => { c.visible = true; c.userData.pad = e.data.gamepad; }); c.addEventListener('disconnected', () => { c.visible = false; if (held?.hand === c) drop(held); });
+  return { c, beam, dot, find, last: null };
+});
+let mouse = null, drag = null, look = { x: 0, y: -.16 };
+const canvas = renderer.domElement, at = e => new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, far: 0 }; mouse = at(e); });
+canvas.addEventListener('pointermove', e => { mouse = at(e); if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.far += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; if (drag.far > 6) { look.x += dx * .003; look.y = Math.max(-1.2, Math.min(1.2, look.y + dy * .003)); } } });
+addEventListener('pointerup', e => { if (drag && drag.far <= 6 && e.target === canvas) { ray.setFromCamera(at(e), camera); press(aim()); } drag = null; });
+
+// ---- Every frame ----
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime, inVR = renderer.xr.isPresenting, next = new Set();
+  if (!inVR) { camera.position.set(0, 0, 0); camera.rotation.set(look.y, look.x, 0, 'YXZ'); if (mouse) { ray.setFromCamera(mouse, camera); const a = aim(); if (a) next.add(a.button ?? a.owner); canvas.style.cursor = a ? 'pointer' : 'grab'; } }
+  else for (const h of hands) { if (!h.c.visible) continue; const a = h.find(), far = a ? a.hit.distance : 1.6, what = a ? a.button ?? a.owner : null; h.beam.scale.z = far; h.dot.position.z = -far; h.dot.visible = !!a; if (what) next.add(what); if (what && what !== h.last) h.c.userData.pad?.hapticActuators?.[0]?.pulse?.(.3, 25); h.last = what; }
+  for (const o of new Set([...over, ...next])) { const on = next.has(o); if (on === over.has(o)) continue; if (o.draw) { if (buttons.includes(o)) o.draw(on); } else o.scale.setScalar((o.parent === board ? .78 : 1) * (on ? 1.14 : 1)); }
+  over = next;
+  if (held && performance.now() > held.until) drop(held);
+  for (const s of [...slides]) { s.t = Math.min(1, s.t + dt / s.s); if (held?.o !== s.o) s.o.position.lerpVectors(s.from, s.to, s.t * s.t * (3 - 2 * s.t)); if (s.t === 1) { slides.splice(slides.indexOf(s), 1); s.done(); } }
+  let open = 0; if (speaking) { ear.getFloatTimeDomainData(wave); open = Math.min(1, Math.sqrt(wave.reduce((a, v) => a + v * v, 0) / wave.length) * 6); } mood.talk += (open - mood.talk) * Math.min(1, dt * 22);
+  liveBeto(dt, t); renderer.render(scene, camera);
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (!renderer.xr.isPresenting) renderer.setSize(innerWidth, innerHeight); });
+
+// ---- The door: load everything, ask for the microphone, then go in ----
+const pictured = photo().then(p => scene.add(p));
+let started = false;
+async function begin() { $('door').hidden = true; $('door').style.display = 'none'; await audio.resume(); if (started) return; started = true; for (;;) await visit(); }
+async function open(withVoice) {
+  $('voice').disabled = $('silent').disabled = true; $('state').textContent = withVoice ? 'Loading. Allow the microphone when asked. The first time downloads about 40 MB.' : 'Loading...'; audio.resume();
+  let note = 'Ready.';
+  try { await pictured; } catch { $('state').textContent = 'The restaurant photo did not load. Reload the page to try again.'; return; }
+  if (withVoice) try { await prepare(audio); note = 'Ready. Beto can hear you.'; } catch (e) { note = `Your voice will not be used: ${e.message}. You will pick phrases from cards instead.`; }
+  $('state').textContent = note; $('ready').hidden = true; $('go').hidden = false;
+  if (await navigator.xr?.isSessionSupported('immersive-vr').catch(() => false)) $('vr').hidden = false;
+}
+$('voice').onclick = () => open(true); $('silent').onclick = () => open(false); $('flat').onclick = begin;
+$('vr').onclick = async () => {
+  try { const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['hand-tracking'] }); s.addEventListener('end', () => { $('door').style.display = ''; $('door').hidden = false; $('state').textContent = 'You left VR. Go back in to carry on.'; }); await renderer.xr.setSession(s); begin(); }
+  catch (e) { $('state').textContent = `VR did not start: ${e.message}`; }
+};
+panelSays({ who: 'Restaurante no Rio', pt: 'Bem-vindo!', en: 'Welcome!' });
+// For checks: where each thing that can be pressed is on the screen
+window.game = { spots: () => { camera.updateMatrixWorld(true); return targets().map(o => { const p = o.getWorldPosition(new THREE.Vector3()).project(camera); const q = seat.worldToLocal(o.getWorldPosition(new THREE.Vector3())).toArray(); return { place: q, name: o.userData.button?.item.text ?? o.userData.owner.userData.key, x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight }; }); }, shown, look, holding: () => held && [held.o.userData.key, !!held.hand], info: () => renderer.info.render };
+</script>
+</body>
+</html>
