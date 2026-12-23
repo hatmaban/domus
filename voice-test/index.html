@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portuguese voice test</title>
+<style>
+  body { margin: 0 auto; max-width: 820px; padding: 24px; font: 20px/1.45 system-ui, sans-serif; background: #f7f3ea; color: #26221c; }
+  h1 { font-size: 32px; margin: 0 0 4px; } h2 { font-size: 24px; margin: 32px 0 10px; }
+  button { font: inherit; font-weight: 600; padding: 14px 22px; border: 0; border-radius: 10px; background: #17594a; color: #fff; cursor: pointer; }
+  button:disabled { background: #b9b4a8; cursor: default; }
+  button.live { background: #a92f1c; }
+  .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid #d9d1c0; }
+  .row > div { flex: 1; min-width: 260px; }
+  .pt { font-size: 25px; font-weight: 600; } .small { font-size: 17px; color: #665f53; }
+  table { width: 100%; border-collapse: collapse; font-size: 18px; } td, th { text-align: left; padding: 8px 6px; border-top: 1px solid #d9d1c0; }
+  .yes { color: #17594a; font-weight: 600; } .no { color: #a92f1c; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Portuguese voice test</h1>
+<p>This checks whether your headset can understand short Portuguese phrases. Your voice stays on this device.</p>
+
+<h2>1. Load the speech model</h2>
+<div class="row"><div><b>Portuguese listener</b><br><span class="small" id="vosk-state">About 31 MB. Only listens for the phrases below.</span></div><button id="vosk-load">Load</button></div>
+
+<h2>2. Say each phrase</h2>
+<p class="small">Press Speak, say the phrase, then press Stop. It stops by itself after 5 seconds.</p>
+<div id="phrases"></div>
+
+<h2>3. Results</h2>
+<p id="summary">Nothing yet.</p>
+<table><thead><tr><th>Phrase</th><th>Heard</th><th>Right?</th><th>Seconds</th></tr></thead><tbody id="log"></tbody></table>
+<p><button id="play" disabled>Play my last recording</button></p>
+
+<script src="vosk.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+// key: the word that decides which phrase was meant
+const PHRASES = [
+  { say: 'Boa tarde.', means: 'Good afternoon.', key: 'tarde' },
+  { say: 'O cardápio, por favor.', means: 'The menu, please.', key: 'cardapio' },
+  { say: 'Eu queria a sopa, por favor.', means: "I'd like the soup, please.", key: 'sopa' },
+  { say: 'Uma água, por favor.', means: 'A water, please.', key: 'agua' },
+  { say: 'A conta, por favor.', means: 'The bill, please.', key: 'conta' },
+  { say: 'Something else', means: 'Say anything in English. The test passes if no phrase is recognized.', key: null }
+];
+const words = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean);
+const grammar = JSON.stringify([...PHRASES.filter(p => p.key).map(p => p.say.toLowerCase().replace(/[.,]/g, '')), '[unk]']);
+
+const engines = {};        // name -> function that takes 16 kHz sound and returns the words heard
+const seconds = since => ((performance.now() - since) / 1000).toFixed(1);
+
+$('vosk-load').onclick = async () => {
+  $('vosk-load').disabled = true; $('vosk-state').textContent = 'Loading...';
+  const t = performance.now();
+  try {
+    const model = await Vosk.createModel('model.tar.gz');
+    engines.Vosk = audio => new Promise((done, fail) => {
+      const r = new model.KaldiRecognizer(16000, grammar), heard = [];
+      let finals = 0;
+      const got = text => { if (text) heard.push(text); };
+      const finish = () => { clearTimeout(limit); r.remove(); done(heard.join(' ')); };
+      const limit = setTimeout(() => { r.remove(); fail(new Error('no answer after 60 seconds')); }, 60000);
+      // The sound gives one message (a result or a partial one), then the final request gives another.
+      r.on('partialresult', () => { finals++; });
+      r.on('result', m => { got(m.result.text); if (++finals >= 2) finish(); });
+      r.acceptWaveformFloat(audio, 16000);
+      r.retrieveFinalResult();
+    });
+    ready('vosk', t);
+  } catch (e) { failed('vosk', e); }
+};
+
+function ready(id, t) { $(id + '-state').textContent = `Ready. Loaded in ${seconds(t)} seconds.`; $(id + '-load').textContent = 'Loaded'; refresh(); }
+function failed(id, e) { $(id + '-state').textContent = `Did not load: ${e?.message ?? e}`; $(id + '-load').disabled = false; }
+
+let live = null, busy = false, lastUrl = null;
+const buttons = PHRASES.map(p => {
+  const row = document.createElement('div'), text = document.createElement('div'), b = document.createElement('button');
+  row.className = 'row'; b.textContent = 'Speak'; b.disabled = true;
+  text.innerHTML = '<span class="pt"></span><br><span class="small"></span>';
+  text.children[0].textContent = p.say; text.children[2].textContent = p.means;
+  row.append(text, b); $('phrases').append(row);
+  b.onclick = () => live ? live.stop() : record(p, b);
+  return b;
+});
+function refresh() { buttons.forEach(b => { b.disabled = busy || !Object.keys(engines).length || (live && live.button !== b); }); }
+
+async function record(phrase, button) {
+  busy = true; refresh();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { busy = false; refresh(); $('summary').textContent = `The microphone is not available: ${e.message}. Allow it for this site and try again.`; return; }
+  const rec = new MediaRecorder(stream), parts = [];
+  rec.ondataavailable = e => parts.push(e.data);
+  const timer = setTimeout(() => live?.stop(), 5000);
+  live = { button, stop: () => { clearTimeout(timer); if (rec.state !== 'inactive') rec.stop(); } };
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    live = null; busy = true; button.className = ''; button.textContent = 'Checking...'; refresh();
+    try {
+      const blob = new Blob(parts, { type: rec.mimeType });
+      if (lastUrl) URL.revokeObjectURL(lastUrl);
+      lastUrl = URL.createObjectURL(blob); $('play').disabled = false;
+      const ctx = new AudioContext({ sampleRate: 16000 });
+      const sound = (await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+      ctx.close();
+      await check(phrase, sound);
+    } catch (e) { $('summary').textContent = `That recording could not be checked: ${e.message}`; }
+    busy = false; button.textContent = 'Speak'; refresh();
+  };
+  rec.start(); busy = false; button.className = 'live'; button.textContent = 'Stop'; refresh();
+}
+$('play').onclick = () => new Audio(lastUrl).play();
+
+const tally = {};
+async function check(phrase, sound) {
+  for (const [name, hear] of Object.entries(engines)) {
+    const t = performance.now();
+    let heard, right = false;
+    try {
+      heard = await hear(sound.slice());
+      const w = words(heard), found = PHRASES.filter(p => p.key && w.includes(p.key));
+      right = phrase.key ? found.length === 1 && found[0] === phrase : found.length === 0;
+    } catch (e) { heard = `Error: ${e.message}`; }
+    const took = (performance.now() - t) / 1000, s = tally[name] ??= { n: 0, right: 0, time: 0 };
+    s.n++; s.right += right; s.time += took;
+    const row = $('log').insertRow(0);
+    [phrase.say, heard || '(nothing)', right ? 'Yes' : 'No', took.toFixed(1)].forEach(v => { row.insertCell().textContent = v; });
+    row.cells[2].className = right ? 'yes' : 'no';
+  }
+  $('summary').textContent = Object.entries(tally).map(([, s]) => `${s.right} of ${s.n} right, ${(s.time / s.n).toFixed(1)} seconds on average.`).join(' ');
+}
+</script>
+</body>
+</html>
