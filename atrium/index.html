@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roman Domus - Lifelike atrium test</title>
+<meta name="claude:search" content="A lifelike 360 degree 3D view of a Roman house atrium at golden hour, with frescoed walls, a mosaic floor and a rain pool. Drag to look around, jump between viewpoints, or open it in a VR headset.">
+<style>
+  body { margin: 0; overflow: hidden; background: #0d0806; touch-action: none; }
+  canvas { display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #note { position: fixed; top: 12px; left: 12px; right: 12px; width: fit-content; color: #fff3df;
+          font: 16px/1.4 Georgia, serif; background: rgba(20,10,5,.62); padding: 8px 14px; border-radius: 6px; }
+  #move { position: fixed; top: 64px; left: 12px; min-height: 44px; padding: 0 18px; border: 1px solid #e2bb74;
+          border-radius: 6px; background: rgba(20,10,5,.62); color: #ffe6b8; font: 16px Georgia, serif; cursor: pointer; }
+  #move:focus-visible { outline: 3px solid #fff; }
+  #move[hidden] { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="note" role="status">Opening the atrium…</div>
+<button id="move" hidden>Move to the other spot</button>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// Where each 360 degree picture was taken. Positions are in metres, as in the walkable world: x to the right, y up, z negative towards the study.
+const SPOTS = [
+  { name: 'entrance', at: [0, 1.85, 1.5], look: [0, -4] },
+  { name: 'poolside', at: [3.05, 1.85, -2], look: [90, -6] }
+];
+const FLAMES = [[-3.663, 1.51, -5.442], [3.663, 1.51, -5.442], [3.796, 1.51, -0.787], [-3.478, 1.51, 1.597], [1.205, 1.51, 2.473]];
+const POOL_Y = -0.09;                            // height of the water
+
+const note = document.getElementById('note'), moveButton = document.getElementById('move');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(80, innerWidth / innerHeight, 0.05, 100);
+camera.layers.enable(1);                         // on a flat screen, show the left-eye picture
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.xr.enabled = true;
+renderer.xr.setFramebufferScaleFactor(1.25);     // extra sharpness; the scene is cheap to draw
+renderer.xr.setFoveation(0);                     // keep the edges sharp too
+document.body.append(renderer.domElement);
+document.body.append(VRButton.createButton(renderer));
+
+// ---- The picture: one sphere for each eye ----
+const time = { value: 0 }, fade = { value: 0 }, turn = { value: 0 };
+const flames = { value: Array.from({ length: 5 }, () => new THREE.Vector3(0, 1, 0)) };
+const eyePos = { value: new THREE.Vector3() };
+function eyeSphere(layer) {
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, depthTest: false,
+    uniforms: { map: { value: null }, mask: { value: null }, time, fade, turn, flames, eyePos },
+    vertexShader: `
+      varying vec3 dir;
+      void main() {
+        dir = position;
+        vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);   // no lean, only turning
+        gl_Position = p.xyww;
+      }`,
+    fragmentShader: `
+      precision highp float;
+      uniform sampler2D map, mask; uniform float time, fade, turn; uniform vec3 flames[5], eyePos;
+      varying vec3 dir;
+      const float PI = 3.14159265;
+      vec2 toUv(vec3 d) { return vec2(atan(d.x, -d.z) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5); }
+      void main() {
+        vec3 d = normalize(dir);
+        float c = cos(turn), s = sin(turn);
+        d = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+        vec2 uv = toUv(d);
+        vec2 gx = dFdx(uv), gy = dFdy(uv);
+        gx.x -= floor(gx.x + 0.5); gy.x -= floor(gy.x + 0.5);   // no seam behind you
+        vec2 shift = vec2(0.0); float shine = 0.0, light = 1.0;
+
+        float wet = texture2D(mask, uv).r;
+        if (wet > 0.01 && d.y < -0.02) {                        // slow ripples on the rain pool
+          vec3 p = eyePos + d * ((${POOL_Y.toFixed(2)} - eyePos.y) / d.y);
+          vec2 slope = vec2(0.0);
+          for (int i = 0; i < 5; i++) {
+            float a = float(i) * 2.4, f = 6.0 + float(i) * 4.7;
+            vec2 w = vec2(cos(a), sin(a));
+            slope += w * cos(dot(w, p.xz) * f + time * (0.9 + float(i) * 0.31) + sin(dot(w.yx, p.xz) * 3.0 + time * 0.5)) / (1.0 + float(i) * 0.5);
+          }
+          shift = slope * vec2(0.0006, 0.0013) * wet;
+          shift *= texture2D(mask, uv + shift * 1.5).r;
+          shine = max(slope.x + slope.y - 1.7, 0.0) * 0.10 * wet;
+        }
+        for (int i = 0; i < 5; i++) {                           // lamp flames waver
+          float fi = float(i) * 1.7;
+          float flick = 0.6 * sin(time * 9.1 + fi) + 0.4 * sin(time * 23.7 + fi * 3.0);
+          vec3 q = d - flames[i]; float r = length(q);
+          light += 0.05 * flick * exp(-r * r * 40.0) + 0.10 * flick * exp(-r * r * 900.0);
+          float near = smoothstep(0.022, 0.004, r);
+          shift.x += near * max(q.y + 0.008, 0.0) * 0.018 * sin(time * 7.0 + fi + q.y * 160.0);
+          shift.y += near * 0.0011 * flick * smoothstep(-0.004, 0.012, q.y);
+        }
+        vec3 col = textureGrad(map, uv + shift, gx, gy).rgb;
+        col = col * light + shine * vec3(1.0, 0.82, 0.55) * col * 4.0;
+        gl_FragColor = vec4(col * fade, 1.0);                   // the picture is already in screen colours
+      }`
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  mesh.layers.set(layer);
+  scene.add(mesh);
+  return material;
+}
+const eyes = [eyeSphere(1), eyeSphere(2)];
+
+// ---- Loading ----
+// Only one spot is unpacked at a time, because these pictures would fill the headset's memory.
+const fetchFile = async url => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url);
+  return response.blob();
+};
+const fetchSpot = s => s.files ??= Promise.all([
+  fetchFile(`${s.name}_left.jpg`), fetchFile(`${s.name}_right.jpg`), fetchFile(`${s.name}_water.png`)
+]);
+async function unpack(blob, small) {
+  const options = { imageOrientation: 'flipY', colorSpaceConversion: 'none' };
+  const limit = renderer.capabilities.maxTextureSize;
+  if (!small && limit < 6144) Object.assign(options, { resizeWidth: limit, resizeHeight: limit / 2, resizeQuality: 'high' });
+  const bitmap = await createImageBitmap(blob, options);
+  const t = new THREE.Texture(bitmap);
+  t.flipY = false;
+  t.wrapS = THREE.RepeatWrapping;
+  t.colorSpace = THREE.NoColorSpace;
+  t.generateMipmaps = !small;
+  t.minFilter = small ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
+  t.anisotropy = small ? 1 : 4;
+  t.needsUpdate = true;
+  renderer.initTexture(t);
+  bitmap.close();
+  return t;
+}
+let shown = [];
+
+let current = -1, moving = false, yaw = 0;
+async function go(index) {
+  if (moving) return;
+  moving = true;
+  const s = SPOTS[index];
+  try {
+    const files = await fetchSpot(s);            // stay here until the next picture has arrived
+    if (current >= 0) await fadeTo(0);
+    for (const e of eyes) e.uniforms.map.value = e.uniforms.mask.value = null;
+    for (const t of shown) t.dispose();
+    shown = [];
+    for (const [i, file] of files.entries()) shown.push(await unpack(file, i === 2));
+    const [left, right, water] = shown;
+    eyes[0].uniforms.map.value = left; eyes[1].uniforms.map.value = right;
+    for (const e of eyes) e.uniforms.mask.value = water;
+    eyePos.value.fromArray(s.at);
+    flames.value.forEach((v, i) => FLAMES[i] && v.fromArray(FLAMES[i]).sub(eyePos.value).normalize());
+    current = index;
+    if (renderer.xr.isPresenting) faceView = true;
+    else { yaw = s.look[0]; pitch = s.look[1]; }
+    note.textContent = 'Drag to look around. In the headset, press "Enter VR" at the bottom.';
+    moveButton.hidden = SPOTS.length < 2;
+    await fadeTo(1);
+  } catch (error) {
+    note.textContent = 'A picture did not load. Check that all the files are in the same folder, then refresh.';
+    delete s.files;
+    if (eyes[0].uniforms.map.value) await fadeTo(1);
+  }
+  moving = false;
+}
+let fadeGoal = 0, fadeDone = null;
+const fadeTo = v => new Promise(done => { fadeGoal = v; fadeDone = done; });
+const next = () => SPOTS.length > 1 && go((current + 1) % SPOTS.length);
+moveButton.addEventListener('click', next);
+
+// ---- A small card with the controls, shown for a few seconds in the headset ----
+const card = document.createElement('canvas');
+card.width = 1024; card.height = 256;
+{
+  const g = card.getContext('2d');
+  g.fillStyle = 'rgba(26,13,7,.8)'; g.beginPath(); g.roundRect(4, 4, 1016, 248, 28); g.fill();
+  g.strokeStyle = '#e2bb74'; g.lineWidth = 4; g.stroke();
+  g.fillStyle = '#fff0d6'; g.textAlign = 'center'; g.font = '46px Georgia, serif';
+  g.fillText(SPOTS.length > 1 ? 'A or trigger: move to the other spot' : 'Look around as long as you like', 512, 104);
+  g.fillText('Right stick: turn     B: leave VR', 512, 182);
+}
+const hint = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.3), new THREE.MeshBasicMaterial({
+  map: new THREE.CanvasTexture(card), transparent: true, depthTest: false }));
+hint.material.map.colorSpace = THREE.SRGBColorSpace;
+hint.visible = false;
+scene.add(hint);
+let hintTime = 0;
+let faceView = false;                             // turn the scene so its best view is in front of you
+renderer.xr.addEventListener('sessionstart', () => { camera.layers.disable(1); faceView = true; hintTime = 9; hint.visible = false; });
+renderer.xr.addEventListener('sessionend', () => { camera.layers.enable(1); turn.value = 0; hint.visible = false; hintTime = 0; });
+
+// ---- Looking around on a flat screen ----
+let pitch = 0, drag = null;
+const canvas = renderer.domElement;
+canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const k = camera.fov / innerHeight;
+  yaw += (e.clientX - drag[0]) * k; pitch = Math.max(-88, Math.min(88, pitch + (e.clientY - drag[1]) * k));
+  drag = [e.clientX, e.clientY];
+});
+for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, () => { drag = null; });
+canvas.addEventListener('wheel', e => {
+  camera.fov = Math.max(35, Math.min(95, camera.fov + e.deltaY * 0.03));
+  camera.updateProjectionMatrix();
+}, { passive: true });
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') yaw += 5; else if (e.key === 'ArrowRight') yaw -= 5;
+  else if (e.key === 'ArrowUp') pitch = Math.min(88, pitch + 5); else if (e.key === 'ArrowDown') pitch = Math.max(-88, pitch - 5);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---- Headset controls: A or trigger moves, right stick turns, B leaves ----
+let held = true, turnReady = true;
+function controls() {
+  let press = false, stick = 0;
+  for (const src of renderer.xr.getSession()?.inputSources ?? []) {
+    const pad = src.gamepad;
+    if (!pad) continue;
+    if (src.handedness === 'right' && pad.buttons[5]?.pressed) { renderer.xr.getSession().end(); return; }
+    press ||= !!pad.buttons[0]?.pressed || (src.handedness === 'right' && !!pad.buttons[4]?.pressed);
+    if (src.handedness === 'right' && pad.axes.length >= 4) stick = pad.axes[2];
+  }
+  if (press && !held) next();
+  held = press;
+  if (Math.abs(stick) < 0.4) turnReady = true;
+  else if (turnReady && Math.abs(stick) > 0.7) { turnReady = false; turn.value += Math.sign(stick) * Math.PI / 6; }
+}
+
+const clock = new THREE.Clock(), forward = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  time.value = (time.value + dt) % 3600;
+  const step = dt / 0.35;
+  fade.value += Math.max(-step, Math.min(step, fadeGoal - fade.value));
+  if (fadeDone && Math.abs(fade.value - fadeGoal) < 1e-4) { const done = fadeDone; fadeDone = null; done(); }
+  if (renderer.xr.isPresenting) {
+    controls();
+    const head = renderer.xr.getCamera();
+    if (faceView && current >= 0 && head.cameras.length) {
+      head.getWorldDirection(forward);
+      turn.value = Math.atan2(-forward.x, -forward.z) - THREE.MathUtils.degToRad(SPOTS[current].look[0]);
+      faceView = false;
+    }
+    if (hintTime > 0) {
+      hintTime -= dt;
+      if (!hint.visible && hintTime < 8.7) {     // place it once, below where you are looking
+        head.getWorldDirection(forward); forward.y = 0; forward.normalize();
+        hint.position.setFromMatrixPosition(head.matrixWorld).addScaledVector(forward, 1.8);
+        hint.position.y -= 0.5;
+        hint.rotation.y = Math.atan2(-forward.x, -forward.z);
+        hint.visible = true;
+      }
+      hint.material.opacity = Math.min(1, hintTime);
+      if (hintTime <= 0) hint.visible = false;
+    }
+  } else {
+    camera.position.set(0, 0, 0);
+    camera.rotation.set(THREE.MathUtils.degToRad(pitch), THREE.MathUtils.degToRad(yaw), 0, 'YXZ');
+  }
+  renderer.render(scene, camera);
+});
+go(0).then(() => { for (const s of SPOTS) fetchSpot(s).catch(() => { delete s.files; }); });
+</script>
+</body>
+</html>
