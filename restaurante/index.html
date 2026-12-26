@@ -20,15 +20,20 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
+<link rel="icon" href="data:,">
 </head>
 <body>
 <div id="door"><div>
   <h1 id="place">Restaurante</h1>
   <p>Order a meal in <span id="language">Spanish</span>. You greet Beto the waiter, find dishes on the menu, order aloud, pick things up and ask for the bill.</p>
-  <div id="ready"><button id="voice">Start with my voice</button><button id="silent" class="plain">Start without a microphone</button></div>
+  <div id="ready"><button id="voice" disabled>Start with my voice</button><button id="silent" class="plain" disabled>Start without a microphone</button></div>
   <div id="go" hidden><button id="vr" hidden>Enter VR</button><button id="flat" class="plain">Play on this screen</button></div>
-  <p id="state">Your voice stays on this device.</p>
+  <p id="state">Setting the table...</p>
 </div></div>
+<script>
+// If a file fails to load, say so instead of leaving the buttons grey
+for (const e of ['error', 'unhandledrejection']) addEventListener(e, () => { const v = document.getElementById('voice'), s = document.getElementById('state'); if (v.disabled && s.textContent.startsWith('Setting')) s.textContent = 'Something did not load. Reload the page to try again.'; }, true);
+</script>
 <script type="module">
 import * as THREE from 'three';
 import { L } from './language.js';
@@ -275,6 +280,7 @@ $('vr').onclick = async () => {
   catch (e) { $('state').textContent = `VR did not start: ${e.message}`; }
 };
 panelSays({ who: L.place, pt: L.welcome[0], en: L.welcome[1] });
+$('voice').disabled = $('silent').disabled = false; $('state').textContent = 'Your voice stays on this device.';
 // For checks: where each thing that can be pressed is on the screen
 window.game = { answers: () => ({ find: Object.fromEntries(Object.entries(WORDS).map(([k, w]) => [L.ask(w[0]), k])), say: SAY }), mood, spots: () => { camera.updateMatrixWorld(true); return targets().map(o => { const p = o.getWorldPosition(new THREE.Vector3()).project(camera); const q = seat.worldToLocal(o.getWorldPosition(new THREE.Vector3())).toArray(); return { place: q, name: o.userData.button?.item.text ?? o.userData.owner.userData.key, x: (p.x + 1) / 2 * innerWidth, y: (1 - p.y) / 2 * innerHeight }; }); }, shown, look, holding: () => held && [held.o.userData.key, !!held.hand], info: () => renderer.info.render };
 </script>
