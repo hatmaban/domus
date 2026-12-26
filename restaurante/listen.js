@@ -1,11 +1,10 @@
 // Everything about hearing the player lives here. To swap in another speech service,
-// keep these two functions: prepare() and listen(phrases).
-const MODEL = new URL('../voice-test/model.tar.gz', import.meta.url).href;
+// keep prepare(), canListen() and listen(phrases).
 const LIBRARY = new URL('../voice-test/vosk.js', import.meta.url).href;
 let model = null, stream = null, sound = null, meter = null;
 
 // Asks for the microphone and loads the speech model. Returns true if the game can listen.
-export async function prepare(audioContext) {
+export async function prepare(audioContext, modelAddress) {
   stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   sound = audioContext;
   meter = sound.createAnalyser(); meter.fftSize = 1024;
@@ -15,7 +14,7 @@ export async function prepare(audioContext) {
     s.src = LIBRARY; s.onload = done; s.onerror = () => fail(new Error('the speech library did not load')); document.head.append(s);
   });
   model = await Promise.race([
-    Vosk.createModel(MODEL),
+    Vosk.createModel(new URL(modelAddress, import.meta.url).href),
     new Promise((_, fail) => setTimeout(() => fail(new Error('the speech model took too long to load')), 180000))
   ]);
   return true;
@@ -48,7 +47,7 @@ export async function listen(phrases, onState = () => {}) {
 
 function recognize(audio, phrases) {
   return new Promise((done, fail) => {
-    const plain = phrases.map(p => p.toLowerCase().replace(/[.,!?]/g, ''));
+    const plain = phrases.map(p => p.toLowerCase().replace(/[.,!?¡¿]/g, ''));
     const r = new model.KaldiRecognizer(16000, JSON.stringify([...plain, '[unk]'])), heard = [];
     let answers = 0;
     const limit = setTimeout(() => { r.remove(); fail(new Error('no answer')); }, 20000);

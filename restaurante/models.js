@@ -18,6 +18,12 @@ const outline = pts => new THREE.Shape(pts.map(p => new THREE.Vector2(...p)));
 const MAKE = {
   sopa(g) { g.add(bowl(), mesh(new THREE.CircleGeometry(.074, 32).rotateX(-Math.PI / 2), mat(0xe8862e, .25), 0, .043, 0));
     for (let i = 0; i < 12; i++) { const a = i * 2.4, r = .016 * Math.sqrt(i + 1); g.add(ball(.006, mat(i % 3 ? 0x3e8f3a : 0xf6d9a0), Math.cos(a) * r, .045, Math.sin(a) * r, 1.3, .5, 1)); } },
+  tacos(g) { g.add(plate()); const shell = mat(0xe9b44c, .8), half = new THREE.Shape(); half.absarc(0, 0, .052, 0, Math.PI);
+    [-.05, 0, .05].forEach((z, n) => { const t = new THREE.Group();
+      for (const s of [-1, 1]) { const side = mesh(new THREE.ExtrudeGeometry(half, { depth: .003, bevelEnabled: false, curveSegments: 20 }), shell); side.rotation.x = s * .24; side.position.z = s * .003; t.add(side); }
+      for (let i = 0; i < 13; i++) { const a = .3 + i / 12 * 2.54; t.add(ball(.0095, mat([0x7a3f20, 0x4f9e36, 0xd9302a, 0xfff3d0][i % 4], .7), Math.cos(a) * .046, Math.sin(a) * .047 + .003, 0, 1.2, 1, 1.1)); }
+      t.position.set(0, .016, z); t.rotation.x = .22; t.rotation.y = (n - 1) * .06; g.add(t); });
+    g.add(ball(.017, mat(0x86bf3c, .5), .083, .024, .035, 1, .7, .7)); },
   peixe(g) { g.add(plate()); const skin = mat(0x7fa3b5, .3);
     g.add(ball(.075, skin, -.012, .03, 0, 1, .26, .42), mesh(thick(outline([[.05, 0], [.108, .038], [.094, 0], [.108, -.038]]), .012), skin, 0, .022, 0));
     g.add(ball(.0065, mat(0xffffff), -.062, .042, .009), ball(.0035, mat(0x111111), -.0635, .0475, .010));
@@ -50,7 +56,7 @@ export function thing(key, shadow = true) {
 
 // Beto, the waiter: a felt puppet with a big moustache
 export function waiter() {
-  const beto = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group();
+  const beto = new THREE.Group(), tash = new THREE.Group(), body = new THREE.Group(), head = new THREE.Group();
   const felt = mat(0xb9764a, .95), hair = mat(0x2a1a14, 1), shirt = mat(0xfbf8f0, .9), apron = mat(0x1f6f8b, .9), red = mat(0xd0392b, .8), dark = mat(0x2b2f38, .9);
   body.add(mesh(turned([[0, .72], [.2, .72], [.235, .9], [.225, 1.1], [.19, 1.28], [.1, 1.37], [0, 1.39]]), shirt));
   body.add(mesh(turned([[.212, .7], [.243, .9], [.236, 1.06]]), apron)); 
@@ -60,10 +66,10 @@ export function waiter() {
   join(body);
   head.add(ball(.185, felt, 0, .16, 0, 1, 1.12, .95), ball(.05, mat(0xd08a5c, .95), 0, .135, .185, 1, .9, .9));
   for (const s of [-1, 1]) { head.add(ball(.042, felt, s * .185, .15, 0, .6, 1, .8));
-    const m = ball(.042, hair, s * .042, .085, .178, 1.35, .5, .5); m.rotation.z = -s * .28; head.add(m, ball(.022, hair, s * .102, .082, .16, 1.2, .6, .6));
+    const m = ball(.042, hair, s * .042, .085, .178, 1.35, .5, .5); m.rotation.z = -s * .28; tash.add(m, ball(.022, hair, s * .102, .082, .16, 1.2, .6, .6));
     const b = ball(.034, hair, s * .066, .285, .148, 1.2, .3, .4); b.rotation.z = -s * .15; head.add(b); }
   for (let i = 0; i < 46; i++) { const a = i * 2.4, up = .27 + .13 * (1 - i / 46), r = Math.sqrt(Math.max(0, 1 - ((up - .16) / .215) ** 2)) * .19, z = Math.sin(a) * r; if (z > .1 && up < .33) continue; head.add(ball(.047, hair, Math.cos(a) * r, up, z - .015)); }
-  join(head);
+  join(head); join(tash); tash.children.forEach(o => o.position.set(0, -.085, -.175)); head.add(tash);              // the moustache is separate, so it can fly off
   const eyes = [-1, 1].map(s => { const e = new THREE.Group(); e.position.set(s * .062, .215, .147);
     e.add(ball(.043, mat(0xffffff, .35), 0, 0, 0, 1, 1.1, .7)); const p = ball(.019, mat(0x15100d, .2), 0, 0, .026, 1, 1, .5); e.add(p, ball(.005, mat(0xffffff, .2), .006, .008, .036)); head.add(e); return e; });
   const mouth = ball(.04, mat(0x5a1414, .8), 0, .035, .164, 1.1, .12, .4); head.add(mouth);
@@ -72,18 +78,32 @@ export function waiter() {
     const sleeve = mesh(new THREE.CapsuleGeometry(.055, .2, 6, 14), shirt, 0, -.13, 0), fore = new THREE.Group(); fore.position.y = -.27;
     fore.add(mesh(new THREE.CapsuleGeometry(.045, .17, 6, 14), felt, 0, -.1, 0), ball(.058, felt, 0, -.24, 0, 1, 1.1, .7)); a.add(sleeve, fore); a.userData = { fore, s }; join(fore); body.add(a); return a; });
 
-  // mood: talk is how open the mouth is (0 to 1); wave, give and nod are moments counted in seconds
-  const now = { talk: 0, wave: 0, give: 0, nod: 0 }; let blink = 2;
+  // mood: talk is how open the mouth is (0 to 1); the rest are moments, counted down in seconds
+  const now = { talk: 0, wave: 0, give: 0, nod: 0, hop: 0, spin: 0, wiggle: 0, duck: 0, search: 0, sneeze: 0, run: 0 }; let blink = 2;
+  const LONG = { spin: .9, duck: 2.6, sneeze: 2.4 };
   function live(dt, t) {
-    for (const k of ['wave', 'give', 'nod']) now[k] = Math.max(0, now[k] - dt);
-    body.rotation.z = Math.sin(t * 1.3) * .012; body.position.y = Math.sin(t * 2.1) * .004;
-    head.rotation.set((now.nod ? Math.sin(now.nod * 14) * .16 : 0) + now.talk * -.05, Math.sin(t * .7) * .06, Math.sin(t * 1.1) * .035);
+    for (const k of Object.keys(now)) if (k !== 'talk') now[k] = Math.max(0, now[k] - dt);
+    const part = k => now[k] ? 1 - now[k] / LONG[k] : 0, ease = x => x * x * (3 - 2 * x);
+    let y = Math.sin(t * 2.1) * .004, roll = Math.sin(t * 1.3) * .012, lean = 0, hx = now.talk * -.05, hy = Math.sin(t * .7) * .06, hz = Math.sin(t * 1.1) * .035;
+    if (now.nod) hx += Math.sin(now.nod * 14) * .16;
+    if (now.hop) { y += Math.abs(Math.sin(now.hop * 8)) * .09; roll += Math.sin(now.hop * 8) * .13; hz -= Math.sin(now.hop * 8) * .2; }
+    if (now.run) { y += Math.abs(Math.sin(now.run * 13)) * .06; roll += Math.sin(now.run * 13) * .1; }
+    if (now.wiggle) hz += Math.sin(now.wiggle * 16) * .16;
+    if (now.search) { hy += Math.sin(now.search * 5) * .8; hx += .2; }
+    if (now.duck) { const p = part('duck'); y -= 1.15 * ease(Math.min(1, p < .5 ? p * 5 : (1 - p) * 7)); }     // under the table and up again
+    tash.position.set(0, .085, .175); tash.rotation.set(0, 0, now.wiggle ? Math.sin(now.wiggle * 22) * .25 : Math.max(0, Math.sin(t * .9) - .93) * Math.sin(t * 24) * 1.6);
+    if (now.sneeze) {                                  // ah... ah... CHOO, and the moustache takes off
+      const p = part('sneeze'); if (p < .2) hx -= ease(p / .2) * .42; else hx += Math.max(0, .45 - (p - .2) * 1.6);
+      if (p > .2) { const q = (p - .2) / .8, up = Math.sin(q * Math.PI); tash.position.set(Math.sin(q * 6.28) * .2, .085 + up * .36, .175 + up * .3); tash.rotation.set(q * 6.283, 0, q * 12.566); } }
+    body.rotation.set(lean, part('spin') ? ease(part('spin')) * Math.PI * 2 : 0, roll); body.position.y = y;
+    head.rotation.set(hx, hy, hz);
     mouth.scale.y = .12 + now.talk * .75; blink -= dt; if (blink < -.12) blink = 2 + rnd() * 3;
-    eyes.forEach(e => { e.scale.y = blink < 0 ? .08 : 1; });
+    eyes.forEach(e => { e.scale.y = blink < 0 || (now.sneeze && part('sneeze') < .28 && part('sneeze') > .05) ? .08 : 1; });
     for (const a of arms) { const { fore, s } = a.userData; let up = 0, out = .14, bend = -.5, sway = 0;
       if (now.wave && s > 0) { out = 2.3; bend = 0; sway = Math.sin(t * 11) * .35; }
       if (now.give) { up = -.75; bend = -.75; }
+      if (now.hop || now.duck) { out = 2.5; bend = 0; sway = Math.sin(t * 13 + s) * .4; }
       const k = Math.min(1, dt * 9); a.rotation.x += (up - a.rotation.x) * k; a.rotation.z += (s * out - a.rotation.z) * k; fore.rotation.x += (bend - fore.rotation.x) * k; fore.rotation.z += (sway - fore.rotation.z) * k; }
   }
-  return { beto, now, live };
+  return { beto, now, live, act(name, seconds) { now[name] = seconds ?? LONG[name] ?? 1.2; } };
 }

@@ -1,5 +1,6 @@
 // The restaurant: the 360 photo, and the decorations placed in front of it.
 import * as THREE from 'three';
+import { L } from './language.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const EYE = 1.6;                              // height of the camera that took the photo
@@ -16,7 +17,14 @@ let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 214748364
 // Bandeirinhas: strings of paper flags
 const COL = [0x0b8f47, 0xf7c51e, 0x1f5fb0, 0xe2482f, 0xf08a24, 0xd93b84];
 const flag = new THREE.Shape([[0, 0], [.2, 0], [.2, -.27], [.1, -.18], [0, -.27]].map(p => new THREE.Vector2(...p)));
-const flagGeo = new THREE.ShapeGeometry(flag).translate(-.1, 0, 0);
+// Papel picado: cut paper, for Mexico
+const paper = outlineOf([[0, 0], [.25, 0], [.25, -.17], [.2083, -.2], [.1667, -.17], [.125, -.2], [.0833, -.17], [.0417, -.2], [0, -.17]]);
+function outlineOf(points) { return new THREE.Shape(points.map(p => new THREE.Vector2(...p))); }
+const cut = points => paper.holes.push(new THREE.Path(points.map(p => new THREE.Vector2(...p))));
+for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3, c = Math.cos(a), n = Math.sin(a), at2 = (u, v) => [.125 + c * u - n * v, -.085 + n * u + c * v]; cut([at2(.014, 0), at2(.032, .011), at2(.05, 0), at2(.032, -.011)]); }
+for (const x of [.03, .22]) for (const y of [-.035, -.085, -.135]) cut([[x - .011, y], [x, y + .014], [x + .011, y], [x, y - .014]]);
+for (const x of [.075, .125, .175]) for (const y of [-.022, -.15]) cut([[x - .012, y], [x, y + .008], [x + .012, y], [x, y - .008]]);
+const mexico = L.decor === 'mexico', flagGeo = new THREE.ShapeGeometry(mexico ? paper : flag).translate(mexico ? -.125 : -.1, 0, 0);
 const flagMat = COL.map(c => new THREE.MeshStandardMaterial({ color: c, side: 2, roughness: .85 }));
 let k = 0;
 function bunting(a, b, sag) {
@@ -58,6 +66,15 @@ const rio = tex(700, 1000, (g, w, h) => {
 // The long brick wall, from two points along its foot
 const w0 = onFloor(1672, 552), w1 = onFloor(1985, 655), along = w1.clone().sub(w0).normalize();
 const out = new THREE.Vector3(-along.z, 0, along.x); if (out.dot(w0) > 0) out.negate();
+const pyramid = tex(700, 1000, (g, w, h) => {
+  const s = g.createLinearGradient(0, 0, 0, 700); s.addColorStop(0, '#e2557a'); s.addColorStop(1, '#fbd08a'); g.fillStyle = s; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#f7c51e'; g.beginPath(); g.arc(350, 270, 120, 0, 7); g.fill();
+  g.fillStyle = '#b06a8c'; g.beginPath(); g.moveTo(0, 700); g.lineTo(0, 560); g.lineTo(140, 480); g.lineTo(300, 600); g.lineTo(520, 500); g.lineTo(700, 590); g.lineTo(700, 700); g.fill();
+  for (let i = 0; i < 6; i++) { g.fillStyle = i % 2 ? '#b8622f' : '#a9552a'; const half = 270 - i * 40; g.fillRect(350 - half, 690 - i * 58, half * 2, 60); }
+  g.fillStyle = '#7d3b1e'; g.fillRect(300, 352, 100, 50); g.fillStyle = '#e0a56a'; g.fillRect(316, 400, 68, 350);
+  g.fillStyle = '#d98a4a'; g.fillRect(0, 740, w, 260);
+  g.fillStyle = '#17594a'; for (const [x, y, k] of [[110, 850, 1], [590, 850, 1]]) for (let i = -4; i <= 4; i++) { g.save(); g.translate(x, y); g.rotate(i * .33); g.beginPath(); g.moveTo(-15 * k, 0); g.quadraticCurveTo(-20 * k, -70 * k, 0, -135 * k); g.quadraticCurveTo(20 * k, -70 * k, 15 * k, 0); g.fill(); g.restore(); }
+  g.fillStyle = '#17594a'; g.font = '800 104px sans-serif'; g.textAlign = 'center'; g.fillText('MÉXICO', w / 2, 955); });
 function print(map, x, y, w, h) {
   const o = new THREE.Group(), wood = new THREE.MeshStandardMaterial({ color: 0x4a2c18, roughness: .6 });
   o.add(new THREE.Mesh(new THREE.BoxGeometry(w + .07, h + .07, .035), wood));
@@ -65,8 +82,9 @@ function print(map, x, y, w, h) {
   const d = dir(x, y); o.position.copy(d.multiplyScalar(w0.dot(out) / d.dot(out))); o.position.y += EYE; o.position.addScaledVector(out, .03);
   o.lookAt(o.position.clone().add(out)); room.add(o);
 }
-print(flagTex, 1797, 455, 1.15, .805);
-print(rio, 1960, 440, .8, 1.14);
+if (mexico) { const map = await new THREE.TextureLoader().loadAsync('flag-mx.png'); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; print(map, 1797, 455, 1.26, .72); }
+else print(flagTex, 1797, 455, 1.15, .805);
+print(mexico ? pyramid : rio, 1960, 440, .8, 1.14);
 
 // Potted plants with split leaves
 const leaf = new THREE.Shape(); leaf.moveTo(0, 0); leaf.bezierCurveTo(-.3, .02, -.3, .36, 0, .55);
